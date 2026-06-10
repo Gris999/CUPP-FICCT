@@ -2,18 +2,1112 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Models\Rol;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    use RefreshDatabase;
+
+    public function test_root_redirects_guest_users_to_login(): void
     {
         $response = $this->get('/');
 
-        $response->assertStatus(200);
+        $response->assertRedirect(route('login'));
+    }
+
+    public function test_login_screen_is_displayed(): void
+    {
+        $response = $this->get(route('login'));
+
+        $response->assertOk();
+        $response->assertSee('Iniciar sesi');
+    }
+
+    public function test_registration_screen_for_postulantes_is_displayed(): void
+    {
+        $response = $this->get(route('postulantes.registro'));
+
+        $response->assertOk();
+        $response->assertSee('Registrar cuenta');
+    }
+
+    public function test_postulantes_can_register_and_are_redirected_to_their_dashboard(): void
+    {
+        $response = $this->post(route('postulantes.store'), [
+            'name' => 'Pedro',
+            'apellidos' => 'Alaca',
+            'documento_identidad' => '12345678 LP',
+            'email' => 'pedro@cupficct.test',
+            'telefono' => '+59171234567',
+            'direccion' => 'Plan Tres Mil, Santa Cruz',
+            'password' => 'ClaveSegura123!',
+            'password_confirmation' => 'ClaveSegura123!',
+        ]);
+
+        $response->assertRedirect(route('postulante.dashboard'));
+        $response->assertSessionHas('postulante_status');
+
+        $user = User::where('email', 'pedro@cupficct.test')->firstOrFail();
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertSame('Postulante', $user->rol?->nombre);
+        $this->assertTrue($user->activo);
+
+        $this->assertDatabaseHas('postulantes', [
+            'user_id' => $user->id,
+            'estado_postulacion' => 'CUENTA_CREADA',
+            'estado_inscripcion' => 'PENDIENTE',
+            'estado_documentos' => 'NO_DISPONIBLE',
+            'estado_pago' => 'NO_HABILITADO',
+            'estado_resultado' => 'NO_DISPONIBLE',
+        ]);
+    }
+
+    public function test_registration_requires_a_strong_password(): void
+    {
+        $response = $this->from(route('postulantes.registro'))->post(route('postulantes.store'), [
+            'name' => 'Pedro',
+            'apellidos' => 'Alaca',
+            'documento_identidad' => '99887766 LP',
+            'email' => 'debil@cupficct.test',
+            'telefono' => '+59170000011',
+            'direccion' => 'Zona Norte',
+            'password' => 'debil123',
+            'password_confirmation' => 'debil123',
+        ]);
+
+        $response->assertRedirect(route('postulantes.registro'));
+        $response->assertSessionHasErrors('password');
+        $this->assertGuest();
+    }
+
+    public function test_users_can_authenticate_with_valid_credentials(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'postulante@cupficct.test',
+            'password' => 'secret123',
+        ]);
+
+        $response = $this->post(route('login.store'), [
+            'email' => 'postulante@cupficct.test',
+            'password' => 'secret123',
+        ]);
+
+        $response->assertRedirect(route($user->dashboardRoute()));
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_users_cannot_authenticate_with_invalid_credentials(): void
+    {
+        User::factory()->create([
+            'email' => 'admin@cupficct.test',
+            'password' => 'secret123',
+        ]);
+
+        $response = $this->from(route('login'))->post(route('login.store'), [
+            'email' => 'admin@cupficct.test',
+            'password' => 'incorrecta',
+        ]);
+
+        $response->assertRedirect(route('login'));
+        $response->assertSessionHasErrors('email');
+        $this->assertGuest();
+    }
+
+    public function test_authenticated_users_can_log_out(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->post(route('logout'));
+
+        $response->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
+
+    public function test_recovery_screen_is_displayed(): void
+    {
+        $response = $this->get(route('password.recuperar'));
+
+        $response->assertOk();
+        $response->assertSee('Recuperar Contrase');
+    }
+
+    public function test_password_reset_link_is_generated_for_existing_user(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'admin@cupficct.test',
+        ]);
+
+        $response = $this->from(route('password.recuperar'))->post(route('password.email'), [
+            'email' => $user->email,
+        ]);
+
+        $response->assertRedirect(route('password.recuperar'));
+        $response->assertSessionHas('status');
+        $response->assertSessionHas('reset_link');
+    }
+
+    public function test_password_can_be_reset_with_valid_token(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'admin@cupficct.test',
+            'password' => 'secret123',
+        ]);
+
+        $token = Password::broker()->createToken($user);
+
+        $response = $this->post(route('password.update'), [
+            'token' => $token,
+            'email' => $user->email,
+            'password' => 'NuevaClave123!',
+            'password_confirmation' => 'NuevaClave123!',
+        ]);
+
+        $response->assertRedirect(route('login'));
+        $response->assertSessionHas('status');
+
+        $loginResponse = $this->post(route('login.store'), [
+            'email' => $user->email,
+            'password' => 'NuevaClave123!',
+        ]);
+
+        $loginResponse->assertRedirect(route($user->dashboardRoute()));
+        $this->assertAuthenticated();
+    }
+
+    public function test_authenticated_users_can_view_their_profile(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Juan',
+            'apellidos' => 'Perez',
+        ]);
+
+        $response = $this->actingAs($user)->get(route('perfil.index'));
+
+        $response->assertOk();
+        $response->assertSee('Gestionar perfil');
+        $response->assertSee('Juan Perez');
+    }
+
+    public function test_authenticated_users_can_update_their_profile_information(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Juan',
+            'apellidos' => 'Perez',
+            'email' => 'juan@cupficct.test',
+        ]);
+
+        $response = $this->actingAs($user)->patch(route('perfil.update'), [
+            'name' => 'Carlos',
+            'apellidos' => 'Rojas',
+            'email' => 'carlos@cupficct.test',
+            'telefono' => '+591 71122334',
+            'documento_identidad' => 'CI-998877',
+            'direccion' => 'Av. Universidad 123',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('profile_status');
+
+        $user->refresh();
+
+        $this->assertSame('Carlos', $user->name);
+        $this->assertSame('Rojas', $user->apellidos);
+        $this->assertSame('carlos@cupficct.test', $user->email);
+    }
+
+    public function test_authenticated_users_can_change_their_password(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'perfil@cupficct.test',
+            'password' => 'anterior123',
+        ]);
+
+        $response = $this->actingAs($user)->put(route('perfil.password'), [
+            'current_password' => 'anterior123',
+            'password' => 'NuevaClave123!',
+            'password_confirmation' => 'NuevaClave123!',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('password_status');
+
+        auth()->logout();
+
+        $loginResponse = $this->post(route('login.store'), [
+            'email' => 'perfil@cupficct.test',
+            'password' => 'NuevaClave123!',
+        ]);
+
+        $loginResponse->assertRedirect(route($user->dashboardRoute()));
+        $this->assertAuthenticated();
+    }
+
+    public function test_authenticated_users_cannot_change_their_password_with_invalid_current_password(): void
+    {
+        $user = User::factory()->create([
+            'password' => 'anterior123',
+        ]);
+
+        $response = $this->actingAs($user)->from(route('perfil.index'))->put(route('perfil.password'), [
+            'current_password' => 'incorrecta',
+            'password' => 'NuevaClave123!',
+            'password_confirmation' => 'NuevaClave123!',
+        ]);
+
+        $response->assertRedirect(route('perfil.index'));
+        $response->assertSessionHasErrors('current_password', null, 'passwordUpdate');
+    }
+
+    public function test_inactive_users_cannot_authenticate(): void
+    {
+        User::factory()->create([
+            'email' => 'inactivo@cupficct.test',
+            'password' => 'secret123',
+            'activo' => false,
+        ]);
+
+        $response = $this->from(route('login'))->post(route('login.store'), [
+            'email' => 'inactivo@cupficct.test',
+            'password' => 'secret123',
+        ]);
+
+        $response->assertRedirect(route('login'));
+        $response->assertSessionHasErrors('email');
+        $this->assertGuest();
+    }
+
+    public function test_administrators_can_view_user_management_module(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $response = $this->actingAs($admin)->get(route('usuarios.index'));
+
+        $response->assertOk();
+        $response->assertSee('Gestionar usuarios y roles');
+    }
+
+    public function test_non_admin_users_cannot_view_user_management_module(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->get(route('usuarios.index'));
+
+        $response->assertForbidden();
+    }
+
+    public function test_administrators_can_create_users_from_management_module(): void
+    {
+        $admin = $this->createAdminUser();
+        $rol = Rol::where('nombre', 'Coordinador Academico')->firstOrFail();
+
+        $response = $this->actingAs($admin)->post(route('usuarios.store'), [
+            'name' => 'Mario',
+            'apellidos' => 'Lopez',
+            'email' => 'mario@cupficct.test',
+            'telefono' => '+59170001122',
+            'documento_identidad' => 'CI-700011',
+            'direccion' => 'Bloque Central FICCT',
+            'rol_id' => $rol->id,
+            'activo' => 1,
+            'password' => 'ClaveNueva123!',
+            'password_confirmation' => 'ClaveNueva123!',
+        ]);
+
+        $response->assertRedirect(route('usuarios.index'));
+        $response->assertSessionHas('usuarios_status');
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'mario@cupficct.test',
+            'rol_id' => $rol->id,
+            'activo' => true,
+        ]);
+    }
+
+    public function test_administrators_can_update_user_role_and_status(): void
+    {
+        $admin = $this->createAdminUser();
+        $usuario = User::factory()->create([
+            'email' => 'usuario@cupficct.test',
+        ]);
+        $rol = Rol::where('nombre', 'Autoridad Academica')->firstOrFail();
+
+        $response = $this->actingAs($admin)->put(route('usuarios.update', $usuario), [
+            'name' => 'Lucia',
+            'apellidos' => 'Mendez',
+            'email' => 'lucia@cupficct.test',
+            'telefono' => '+59175556677',
+            'documento_identidad' => 'CI-555666',
+            'direccion' => 'Edificio Academico',
+            'rol_id' => $rol->id,
+            'activo' => 0,
+            'password' => '',
+            'password_confirmation' => '',
+        ]);
+
+        $response->assertRedirect(route('usuarios.index', ['editar' => $usuario->id]));
+        $response->assertSessionHas('usuarios_status');
+
+        $usuario->refresh();
+
+        $this->assertSame('Lucia', $usuario->name);
+        $this->assertSame($rol->id, $usuario->rol_id);
+        $this->assertFalse($usuario->activo);
+    }
+
+    public function test_postulante_can_open_inscripcion_screen(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $response = $this->actingAs($user)->get(route('inscripcion.index'));
+
+        $response->assertOk();
+        $response->assertSee('Nueva inscripcion');
+    }
+
+    public function test_postulante_can_save_inscripcion_as_draft(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $response = $this->actingAs($user)->post(route('inscripcion.borrador'), [
+            'name' => $user->name,
+            'apellidos' => $user->apellidos,
+            'documento_identidad' => $user->documento_identidad,
+            'email' => $user->email,
+            'telefono' => $user->telefono,
+            'direccion' => $user->direccion,
+            'fecha_nacimiento' => '2004-05-18',
+            'sexo' => 'M',
+            'colegio_procedencia' => 'Colegio Florida',
+            'ciudad_procedencia' => 'Santa Cruz',
+            'carrera_primera_opcion_id' => 1,
+            'carrera_segunda_opcion_id' => 2,
+            'confirmo_datos' => '1',
+            'observaciones' => 'Borrador inicial',
+        ]);
+
+        $response->assertRedirect(route('inscripcion.index'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $user->postulante->id,
+            'estado' => 'BORRADOR',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_postulacion' => 'INSCRIPCION_BORRADOR',
+        ]);
+    }
+
+    public function test_postulante_can_submit_inscripcion(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $response = $this->actingAs($user)->post(route('inscripcion.enviar'), [
+            'name' => $user->name,
+            'apellidos' => $user->apellidos,
+            'documento_identidad' => $user->documento_identidad,
+            'email' => $user->email,
+            'telefono' => $user->telefono,
+            'direccion' => $user->direccion,
+            'fecha_nacimiento' => '2004-05-18',
+            'sexo' => 'M',
+            'colegio_procedencia' => 'Colegio Florida',
+            'ciudad_procedencia' => 'Santa Cruz',
+            'carrera_primera_opcion_id' => 1,
+            'carrera_segunda_opcion_id' => 2,
+            'confirmo_datos' => '1',
+            'observaciones' => 'Formulario final',
+            'documentos' => [
+                1 => UploadedFile::fake()->create('ci.pdf', 120, 'application/pdf'),
+                2 => UploadedFile::fake()->create('bachiller.pdf', 120, 'application/pdf'),
+                3 => UploadedFile::fake()->create('notas.pdf', 120, 'application/pdf'),
+            ],
+        ]);
+
+        $response->assertRedirect(route('inscripcion.estado'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $user->postulante->id,
+            'estado' => 'ENVIADA',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_postulacion' => 'INSCRIPCION_ENVIADA',
+        ]);
+    }
+
+    public function test_postulante_cannot_modify_inscripcion_after_it_has_been_sent(): void
+    {
+        Storage::fake('local');
+        $user = $this->createPostulanteUser();
+
+        $this->actingAs($user)->post(route('inscripcion.enviar'), [
+            'name' => $user->name,
+            'apellidos' => $user->apellidos,
+            'documento_identidad' => $user->documento_identidad,
+            'email' => $user->email,
+            'telefono' => $user->telefono,
+            'direccion' => $user->direccion,
+            'fecha_nacimiento' => '2004-05-18',
+            'sexo' => 'M',
+            'colegio_procedencia' => 'Colegio Florida',
+            'ciudad_procedencia' => 'Santa Cruz',
+            'carrera_primera_opcion_id' => 1,
+            'carrera_segunda_opcion_id' => 2,
+            'confirmo_datos' => '1',
+            'documentos' => [
+                1 => UploadedFile::fake()->create('ci.pdf', 120, 'application/pdf'),
+                2 => UploadedFile::fake()->create('bachiller.pdf', 120, 'application/pdf'),
+                3 => UploadedFile::fake()->create('notas.pdf', 120, 'application/pdf'),
+            ],
+        ]);
+
+        $response = $this->actingAs($user)->post(route('inscripcion.enviar'), [
+            'name' => 'Nombre cambiado',
+            'apellidos' => $user->apellidos,
+            'documento_identidad' => $user->documento_identidad,
+            'email' => $user->email,
+            'telefono' => $user->telefono,
+            'direccion' => 'Otra direccion',
+            'fecha_nacimiento' => '2004-05-18',
+            'sexo' => 'M',
+            'colegio_procedencia' => 'Otro colegio',
+            'ciudad_procedencia' => 'Santa Cruz',
+            'carrera_primera_opcion_id' => 1,
+            'carrera_segunda_opcion_id' => 2,
+            'confirmo_datos' => '1',
+        ]);
+
+        $response->assertRedirect(route('inscripcion.estado'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseMissing('users', [
+            'id' => $user->id,
+            'name' => 'Nombre cambiado',
+            'direccion' => 'Otra direccion',
+        ]);
+    }
+
+    public function test_requisitos_route_redirects_to_estado_de_inscripcion(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $response = $this->actingAs($user)->get(route('requisitos.index'));
+
+        $response->assertRedirect(route('inscripcion.estado'));
+        $response->assertSessionHas('inscripcion_status');
+    }
+
+    public function test_admin_and_coordinator_can_view_postulante_management(): void
+    {
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($admin)
+            ->get(route('postulantes.index'))
+            ->assertOk()
+            ->assertSee('Gestion de postulantes');
+
+        $this->actingAs($coordinador)
+            ->get(route('postulantes.index'))
+            ->assertOk()
+            ->assertSee('Gestion de postulantes');
+    }
+
+    public function test_admin_and_coordinator_can_view_requirements_verification_module(): void
+    {
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->createSubmittedPostulanteWithDocuments();
+
+        $this->actingAs($admin)
+            ->get(route('requisitos.verificacion'))
+            ->assertOk()
+            ->assertSee('Verificar requisitos del postulante');
+
+        $this->actingAs($coordinador)
+            ->get(route('requisitos.verificacion'))
+            ->assertOk()
+            ->assertSee('Verificar requisitos del postulante');
+    }
+
+    public function test_requirements_verification_view_shows_real_required_approval_progress(): void
+    {
+        $admin = $this->createAdminUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('requisitos.verificacion', ['postulante' => $postulante->id]))
+            ->assertOk()
+            ->assertSee('Documentos obligatorios aprobados')
+            ->assertSee('0/3')
+            ->assertSee('Guardar documentos');
+
+        $payload = ['documentos' => []];
+
+        foreach ($postulante->documentos()->whereIn('documento_requisito_id', [1, 2, 3])->get() as $documento) {
+            $payload['documentos'][$documento->id] = [
+                'estado' => 'APROBADO',
+                'observacion' => '',
+            ];
+        }
+
+        $this->actingAs($admin)
+            ->patch(route('requisitos.documentos.bulk-update', $postulante), $payload)
+            ->assertRedirect();
+
+        $this->actingAs($admin)
+            ->get(route('requisitos.verificacion', ['postulante' => $postulante->id]))
+            ->assertOk()
+            ->assertSee('3/3');
+    }
+
+    public function test_postulante_cannot_view_postulante_management(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $this->actingAs($user)
+            ->get(route('postulantes.index'))
+            ->assertForbidden();
+    }
+
+    public function test_postulante_cannot_view_requirements_verification_module(): void
+    {
+        $user = $this->createPostulanteUser();
+
+        $this->actingAs($user)
+            ->get(route('requisitos.verificacion'))
+            ->assertForbidden();
+    }
+
+    public function test_coordinator_can_observe_a_postulante_revision_and_unlock_editing(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+        $documento = $postulante->documentos()->firstOrFail();
+
+        $this->actingAs($coordinador)->patch(route('requisitos.documentos.update', $documento), [
+            'estado' => 'OBSERVADO',
+            'observacion' => 'La imagen del documento no es legible.',
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->patch(route('requisitos.revision.update', $postulante), [
+            'estado_revision' => 'OBSERVADA',
+            'observaciones' => 'Debes reemplazar el documento observado y reenviar la inscripcion.',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $postulante->id,
+            'estado' => 'OBSERVADA',
+        ]);
+
+        $this->assertDatabaseHas('documento_postulantes', [
+            'id' => $documento->id,
+            'estado' => 'OBSERVADO',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $postulante->id,
+            'estado_postulacion' => 'DOCUMENTOS_OBSERVADOS',
+            'estado_inscripcion' => 'OBSERVADA',
+        ]);
+
+        $this->actingAs($postulanteUser)
+            ->get(route('inscripcion.index'))
+            ->assertOk()
+            ->assertSee('Enviar inscripcion')
+            ->assertSee('Guardar borrador')
+            ->assertSee('OBSERVADA');
+    }
+
+    public function test_document_review_requires_observation_when_marked_as_observed_or_rejected(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos')->firstOrFail();
+        $documento = $postulante->documentos()->firstOrFail();
+
+        $response = $this->actingAs($coordinador)->patch(route('requisitos.documentos.update', $documento), [
+            'estado' => 'OBSERVADO',
+            'observacion' => '',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors('observacion');
+
+        $this->assertDatabaseHas('documento_postulantes', [
+            'id' => $documento->id,
+            'estado' => 'ENVIADO',
+        ]);
+    }
+
+    public function test_admin_can_approve_a_postulante_revision_when_required_documents_are_approved(): void
+    {
+        $admin = $this->createAdminUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+
+        $payload = ['documentos' => []];
+
+        foreach ($postulante->documentos as $documento) {
+            $payload['documentos'][$documento->id] = [
+                'estado' => 'APROBADO',
+                'observacion' => '',
+            ];
+        }
+
+        $this->actingAs($admin)
+            ->patch(route('requisitos.documentos.bulk-update', $postulante), $payload)
+            ->assertRedirect();
+
+        $this->actingAs($admin)->patch(route('requisitos.revision.update', $postulante), [
+            'estado_revision' => 'APROBADA',
+            'observaciones' => 'Toda la documentacion obligatoria fue validada correctamente.',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $postulante->id,
+            'estado' => 'APROBADA',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $postulante->id,
+            'estado_postulacion' => 'DOCUMENTOS_APROBADOS',
+            'estado_documentos' => 'APROBADO',
+        ]);
+    }
+
+    public function test_postulante_can_view_payment_screen_after_document_approval(): void
+    {
+        $user = $this->createApprovedPostulanteForPayment();
+
+        $response = $this->actingAs($user)->get(route('pagos.index'));
+
+        $response->assertOk();
+        $response->assertSee('Pago de inscripcion');
+        $response->assertSee('PENDIENTE');
+    }
+
+    public function test_postulante_cannot_send_manual_payment_before_document_approval(): void
+    {
+        Storage::fake('local');
+        $user = $this->createPostulanteUser();
+
+        $response = $this->actingAs($user)->post(route('pagos.manual.store'), [
+            'fecha_pago' => now()->toDateString(),
+            'numero_transaccion' => 'DEP-001',
+            'archivo_comprobante' => UploadedFile::fake()->create('pago.png', 120, 'image/png'),
+        ]);
+
+        $response->assertRedirect(route('pagos.index'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseCount('pagos', 0);
+    }
+
+    public function test_postulante_can_submit_manual_payment_when_payment_is_enabled(): void
+    {
+        Storage::fake('local');
+        $user = $this->createApprovedPostulanteForPayment();
+
+        $response = $this->actingAs($user)->post(route('pagos.manual.store'), [
+            'fecha_pago' => now()->toDateString(),
+            'numero_transaccion' => 'DEP-002',
+            'observacion_postulante' => 'Pago realizado en caja.',
+            'archivo_comprobante' => UploadedFile::fake()->create('comprobante.png', 120, 'image/png'),
+        ]);
+
+        $response->assertRedirect(route('pagos.index'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseHas('pagos', [
+            'postulante_id' => $user->postulante->id,
+            'metodo_pago' => 'CAJA',
+            'estado' => 'ENVIADO',
+            'numero_transaccion' => 'DEP-002',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'EN_REVISION',
+        ]);
+    }
+
+    public function test_admin_and_coordinator_can_view_payment_verification_module(): void
+    {
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $this->createManualPaymentForReview();
+
+        $this->actingAs($admin)
+            ->get(route('pagos.verificacion'))
+            ->assertOk()
+            ->assertSee('Verificar pagos');
+
+        $this->actingAs($coordinador)
+            ->get(route('pagos.verificacion'))
+            ->assertOk()
+            ->assertSee('Verificar pagos');
+    }
+
+    public function test_coordinator_can_observe_a_manual_payment(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $user = $this->createManualPaymentForReview();
+        $pago = $user->postulante->pagoActual()->firstOrFail();
+
+        $response = $this->actingAs($coordinador)->patch(route('pagos.revision.update', $pago), [
+            'estado' => 'OBSERVADO',
+            'observacion_revision' => 'El comprobante no es legible.',
+        ]);
+
+        $response->assertRedirect();
+
+        $this->assertDatabaseHas('pagos', [
+            'id' => $pago->id,
+            'estado' => 'OBSERVADO',
+            'observacion_revision' => 'El comprobante no es legible.',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'OBSERVADO',
+        ]);
+    }
+
+    public function test_admin_can_approve_a_manual_payment(): void
+    {
+        $admin = $this->createAdminUser();
+        $user = $this->createManualPaymentForReview();
+        $pago = $user->postulante->pagoActual()->firstOrFail();
+
+        $response = $this->actingAs($admin)->patch(route('pagos.revision.update', $pago), [
+            'estado' => 'VALIDADO',
+            'observacion_revision' => 'Pago confirmado correctamente.',
+        ]);
+
+        $response->assertRedirect();
+
+        $this->assertDatabaseHas('pagos', [
+            'id' => $pago->id,
+            'estado' => 'VALIDADO',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'APROBADO',
+        ]);
+    }
+
+    public function test_postulante_can_start_a_stripe_checkout_session(): void
+    {
+        Http::fake([
+            'https://api.stripe.com/v1/checkout/sessions' => Http::response([
+                'id' => 'cs_test_123',
+                'url' => 'https://checkout.stripe.test/session/cs_test_123',
+            ], 200),
+        ]);
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.currency', 'usd');
+        config()->set('services.stripe.amount', 10000);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        $response = $this->actingAs($user)->post(route('pagos.stripe.checkout'));
+
+        $response->assertRedirect('https://checkout.stripe.test/session/cs_test_123');
+
+        $this->assertDatabaseHas('pagos', [
+            'postulante_id' => $user->postulante->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'stripe_checkout_session_id' => 'cs_test_123',
+        ]);
+    }
+
+    public function test_stripe_checkout_handles_connection_errors_without_breaking_the_app(): void
+    {
+        Http::fake(function () {
+            throw new ConnectionException('SSL certificate problem');
+        });
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.currency', 'usd');
+        config()->set('services.stripe.amount', 10000);
+        config()->set('services.stripe.verify_ssl', true);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        $response = $this->actingAs($user)->from(route('pagos.index'))->post(route('pagos.stripe.checkout'));
+
+        $response->assertRedirect(route('pagos.index'));
+        $response->assertSessionHasErrors('stripe');
+    }
+
+    public function test_stripe_webhook_marks_payment_as_approved(): void
+    {
+        config()->set('services.stripe.webhook_secret', 'whsec_test');
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $user->postulante->id,
+            'inscripcion_id' => $user->postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => '',
+            'referencia_externa' => 'cs_test_789',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => 'cs_test_789',
+            'payload_pasarela' => null,
+        ]);
+
+        $payload = json_encode([
+            'type' => 'checkout.session.completed',
+            'data' => [
+                'object' => [
+                    'id' => 'cs_test_789',
+                    'payment_intent' => 'pi_test_789',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $timestamp = time();
+        $signature = hash_hmac('sha256', $timestamp.'.'.$payload, 'whsec_test');
+
+        $response = $this->call('POST', route('stripe.webhook'), [], [], [], [
+            'HTTP_STRIPE_SIGNATURE' => 't='.$timestamp.',v1='.$signature,
+            'CONTENT_TYPE' => 'application/json',
+        ], $payload);
+
+        $response->assertOk();
+
+        $this->assertDatabaseHas('pagos', [
+            'stripe_checkout_session_id' => 'cs_test_789',
+            'estado' => 'VALIDADO',
+            'stripe_payment_intent_id' => 'pi_test_789',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'APROBADO',
+        ]);
+    }
+
+    public function test_revision_cannot_be_observed_without_documents_marked_as_observed_or_rejected(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+
+        $response = $this->actingAs($coordinador)->patch(route('requisitos.revision.update', $postulante), [
+            'estado_revision' => 'OBSERVADA',
+            'observaciones' => 'Se requiere una correccion general.',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors('estado_revision');
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $postulante->id,
+            'estado' => 'ENVIADA',
+        ]);
+    }
+
+    public function test_revision_cannot_be_rejected_without_a_rejected_document(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $postulanteUser = $this->createSubmittedPostulanteWithDocuments();
+        $postulante = $postulanteUser->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+        $documento = $postulante->documentos()->firstOrFail();
+
+        $this->actingAs($coordinador)->patch(route('requisitos.documentos.update', $documento), [
+            'estado' => 'OBSERVADO',
+            'observacion' => 'Debes reenviar este requisito.',
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->patch(route('requisitos.revision.update', $postulante), [
+            'estado_revision' => 'RECHAZADA',
+            'observaciones' => 'No corresponde aprobar esta etapa.',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors('estado_revision');
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $postulante->id,
+            'estado' => 'ENVIADA',
+        ]);
+    }
+
+    public function test_closed_requirements_review_cannot_be_modified_again_on_same_submission(): void
+    {
+        $admin = $this->createAdminUser();
+        $postulanteUser = $this->createApprovedPostulanteForPayment();
+        $postulante = $postulanteUser->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+        $documento = $postulante->documentos()->firstOrFail();
+
+        $this->actingAs($admin)
+            ->patch(route('requisitos.documentos.update', $documento), [
+                'estado' => 'RECHAZADO',
+                'observacion' => 'No deberia cambiarse despues del cierre.',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($admin)
+            ->patch(route('requisitos.revision.update', $postulante), [
+                'estado_revision' => 'RECHAZADA',
+                'observaciones' => 'No deberia permitir una segunda decision.',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('inscripciones', [
+            'postulante_id' => $postulante->id,
+            'estado' => 'APROBADA',
+        ]);
+
+        $this->assertDatabaseHas('documento_postulantes', [
+            'id' => $documento->id,
+            'estado' => 'APROBADO',
+        ]);
+    }
+
+    private function createAdminUser(array $attributes = []): User
+    {
+        $rolAdministrador = Rol::where('nombre', 'Administrador')->firstOrFail();
+
+        return User::factory()->create(array_merge([
+            'rol_id' => $rolAdministrador->id,
+            'activo' => true,
+        ], $attributes));
+    }
+
+    private function createCoordinadorUser(array $attributes = []): User
+    {
+        $rol = Rol::where('nombre', 'Coordinador Academico')->firstOrFail();
+
+        return User::factory()->create(array_merge([
+            'rol_id' => $rol->id,
+            'activo' => true,
+        ], $attributes));
+    }
+
+    private function createPostulanteUser(array $attributes = []): User
+    {
+        $rol = Rol::where('nombre', 'Postulante')->firstOrFail();
+
+        $user = User::factory()->create(array_merge([
+            'rol_id' => $rol->id,
+            'activo' => true,
+        ], $attributes));
+
+        \App\Models\Postulante::create([
+            'user_id' => $user->id,
+            'codigo_postulante' => sprintf('PST-%05d', $user->id),
+            'estado_postulacion' => 'CUENTA_CREADA',
+            'estado_inscripcion' => 'PENDIENTE',
+            'estado_documentos' => 'NO_DISPONIBLE',
+            'estado_pago' => 'NO_HABILITADO',
+            'estado_resultado' => 'NO_DISPONIBLE',
+            'estado_grupo' => 'NO_ASIGNADO',
+            'estado_evaluacion' => 'NO_HABILITADA',
+            'observaciones' => '',
+        ]);
+
+        return $user->fresh();
+    }
+
+    private function createSubmittedPostulanteWithDocuments(array $attributes = []): User
+    {
+        Storage::fake('local');
+
+        $user = $this->createPostulanteUser($attributes);
+
+        $this->actingAs($user)->post(route('inscripcion.enviar'), [
+            'name' => $user->name,
+            'apellidos' => $user->apellidos,
+            'documento_identidad' => $user->documento_identidad,
+            'email' => $user->email,
+            'telefono' => $user->telefono,
+            'direccion' => $user->direccion,
+            'fecha_nacimiento' => '2004-05-18',
+            'sexo' => 'M',
+            'colegio_procedencia' => 'Colegio Florida',
+            'ciudad_procedencia' => 'Santa Cruz',
+            'carrera_primera_opcion_id' => 1,
+            'carrera_segunda_opcion_id' => 2,
+            'confirmo_datos' => '1',
+            'documentos' => [
+                1 => UploadedFile::fake()->create('ci.pdf', 120, 'application/pdf'),
+                2 => UploadedFile::fake()->create('bachiller.pdf', 120, 'application/pdf'),
+                3 => UploadedFile::fake()->create('notas.pdf', 120, 'application/pdf'),
+            ],
+        ]);
+
+        auth()->logout();
+
+        return $user->fresh();
+    }
+
+    private function createApprovedPostulanteForPayment(array $attributes = []): User
+    {
+        $admin = $this->createAdminUser();
+        $user = $this->createSubmittedPostulanteWithDocuments($attributes);
+        $postulante = $user->postulante()->with('documentos', 'inscripcion')->firstOrFail();
+
+        foreach ($postulante->documentos as $documento) {
+            $this->actingAs($admin)->patch(route('requisitos.documentos.update', $documento), [
+                'estado' => 'APROBADO',
+                'observacion' => '',
+            ])->assertRedirect();
+        }
+
+        $this->actingAs($admin)->patch(route('requisitos.revision.update', $postulante), [
+            'estado_revision' => 'APROBADA',
+            'observaciones' => 'Documentos aprobados para habilitar pago.',
+        ])->assertRedirect();
+
+        auth()->logout();
+
+        return $user->fresh();
+    }
+
+    private function createManualPaymentForReview(array $attributes = []): User
+    {
+        Storage::fake('local');
+        $user = $this->createApprovedPostulanteForPayment($attributes);
+
+        $this->actingAs($user)->post(route('pagos.manual.store'), [
+            'fecha_pago' => now()->toDateString(),
+            'numero_transaccion' => 'DEP-REVIEW-01',
+            'observacion_postulante' => 'Comprobante enviado para revision.',
+            'archivo_comprobante' => UploadedFile::fake()->create('pago-review.png', 120, 'image/png'),
+        ])->assertRedirect();
+
+        auth()->logout();
+
+        return $user->fresh();
     }
 }

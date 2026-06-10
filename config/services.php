@@ -35,4 +35,13 @@ return [
         ],
     ],
 
+    'stripe' => [
+        'key' => env('STRIPE_KEY'),
+        'secret' => env('STRIPE_SECRET'),
+        'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+        'currency' => env('STRIPE_CURRENCY', env('PAYMENT_CURRENCY', 'BOB')),
+        'amount' => (int) env('STRIPE_AMOUNT', 70000),
+        'verify_ssl' => filter_var(env('STRIPE_VERIFY_SSL', true), FILTER_VALIDATE_BOOL),
+    ],
+
 ];

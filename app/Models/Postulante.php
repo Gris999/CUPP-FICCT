@@ -2,9 +2,48 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Model;
 
 class Postulante extends Model
 {
-    //
+    protected $fillable = [
+        'user_id',
+        'codigo_postulante',
+        'estado_postulacion',
+        'estado_inscripcion',
+        'estado_documentos',
+        'estado_pago',
+        'estado_resultado',
+        'estado_grupo',
+        'estado_evaluacion',
+        'observaciones',
+    ];
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function inscripcion(): HasOne
+    {
+        return $this->hasOne(Inscripcion::class);
+    }
+
+    public function documentos(): HasMany
+    {
+        return $this->hasMany(DocumentoPostulante::class);
+    }
+
+    public function pagos(): HasMany
+    {
+        return $this->hasMany(Pago::class);
+    }
+
+    public function pagoActual(): HasOne
+    {
+        return $this->hasOne(Pago::class)->latestOfMany();
+    }
 }

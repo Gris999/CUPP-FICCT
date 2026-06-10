@@ -4,13 +4,15 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'email', 'password'])]
+#[Fillable(['rol_id', 'name', 'apellidos', 'email', 'telefono', 'documento_identidad', 'direccion', 'fecha_nacimiento', 'sexo', 'activo', 'password', 'ultimo_acceso'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -26,7 +28,52 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'activo' => 'boolean',
+            'fecha_nacimiento' => 'date',
             'password' => 'hashed',
+            'ultimo_acceso' => 'datetime',
         ];
+    }
+
+    public function rol(): BelongsTo
+    {
+        return $this->belongsTo(Rol::class, 'rol_id');
+    }
+
+    public function postulante(): HasOne
+    {
+        return $this->hasOne(Postulante::class);
+    }
+
+    public function getNombreCompletoAttribute(): string
+    {
+        return trim($this->name.' '.($this->apellidos ?? ''));
+    }
+
+    public function esAdministrador(): bool
+    {
+        return $this->rol?->nombre === 'Administrador';
+    }
+
+    public function esCoordinadorAcademico(): bool
+    {
+        return $this->rol?->nombre === 'Coordinador Academico';
+    }
+
+    public function esPostulante(): bool
+    {
+        return $this->rol?->nombre === 'Postulante';
+    }
+
+    public function puedeGestionarPostulantes(): bool
+    {
+        return $this->esAdministrador() || $this->esCoordinadorAcademico();
+    }
+
+    public function dashboardRoute(): string
+    {
+        return $this->esPostulante()
+            ? 'postulante.dashboard'
+            : 'perfil.index';
     }
 }
