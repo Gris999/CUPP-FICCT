@@ -46,4 +46,9 @@ class Postulante extends Model
     {
         return $this->hasOne(Pago::class)->latestOfMany();
     }
+
+    public function grupoAsignado(): HasOne
+    {
+        return $this->hasOne(GrupoPostulante::class)->latestOfMany();
+    }
 }

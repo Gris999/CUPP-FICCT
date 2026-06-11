@@ -23,13 +23,11 @@ class PagoController extends Controller
         $user = $request->user();
         abort_unless($user?->esPostulante() && $user->postulante, 403);
 
-        $postulante = $user->postulante()->with([
-            'inscripcion',
-            'pagoActual',
-        ])->firstOrFail();
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
 
+        $this->syncStripePaymentIfNeeded($postulante->pagoActual);
         PostulanteStateManager::sync($postulante->fresh());
-        $postulante->load(['inscripcion', 'pagoActual']);
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
 
         return view('inscripcion-pagos.pagos', [
             'user' => $user,
@@ -38,6 +36,7 @@ class PagoController extends Controller
             'pago' => $postulante->pagoActual,
             'paymentEnabled' => $this->paymentEnabled($postulante),
             'canEditPayment' => $this->canEditPayment($postulante->pagoActual),
+            'canCreateStripe' => $this->canCreateStripePayment($postulante->pagoActual),
             'manualPayment' => config('payment.manual'),
             'statusLabel' => $this->statusLabel($postulante->estado_pago),
         ]);
@@ -48,7 +47,7 @@ class PagoController extends Controller
         $user = $request->user();
         abort_unless($user?->esPostulante() && $user->postulante, 403);
 
-        $postulante = $user->postulante()->with(['inscripcion', 'pagoActual'])->firstOrFail();
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
 
         if (! $this->paymentEnabled($postulante)) {
             return redirect()
@@ -117,12 +116,21 @@ class PagoController extends Controller
         $user = $request->user();
         abort_unless($user?->esPostulante() && $user->postulante, 403);
 
-        $postulante = $user->postulante()->with(['inscripcion', 'pagoActual'])->firstOrFail();
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
+
+        $this->syncStripePaymentIfNeeded($postulante->pagoActual);
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
 
         if (! $this->paymentEnabled($postulante)) {
             return redirect()
                 ->route('pagos.index')
                 ->with('inscripcion_status', 'El pago de inscripcion aun no esta habilitado para tu cuenta.');
+        }
+
+        if ($this->hasPendingStripeAttempt($postulante->pagoActual)) {
+            return redirect()
+                ->route('pagos.index')
+                ->with('inscripcion_status', 'Ya registraste un intento de pago con Stripe. Espera la confirmacion o actualiza el estado antes de abrir una nueva sesion.');
         }
 
         if (! $this->canCreateStripePayment($postulante->pagoActual)) {
@@ -210,9 +218,50 @@ class PagoController extends Controller
 
     public function stripeSuccess(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        abort_unless($user?->esPostulante() && $user->postulante, 403);
+
+        $postulante = $this->loadPostulanteContext($user->postulante->id);
+        $sessionId = trim((string) $request->query('session_id', ''));
+
+        if ($sessionId === '') {
+            return redirect()
+                ->route('pagos.index')
+                ->with('inscripcion_status', 'Stripe devolvio la sesion de pago. Ahora estamos verificando el resultado final.');
+        }
+
+        $session = $this->fetchStripeSession($sessionId);
+
+        if (! $session) {
+            return redirect()
+                ->route('pagos.index')
+                ->with('inscripcion_status', 'Stripe devolvio la sesion, pero aun no pudimos confirmar el cobro. Recarga esta pantalla en unos segundos.');
+        }
+
+        $pago = $this->resolveStripePagoForSession($postulante, $sessionId);
+
+        if ($this->isSuccessfulStripeSession($session)) {
+            $this->applySuccessfulStripeSession($pago, $session);
+
+            return redirect()
+                ->route('pagos.index')
+                ->with('inscripcion_status', 'Tu pago con Stripe fue confirmado correctamente. El sistema ya actualizo tu etapa de pago.');
+        }
+
+        if ($this->isExpiredStripeSession($session)) {
+            $this->applyExpiredStripeSession($pago, $session);
+
+            return redirect()
+                ->route('pagos.index')
+                ->with('inscripcion_status', 'La sesion anterior de Stripe ya expiro y no confirmo el cobro. Ya puedes intentar nuevamente con una nueva sesion.');
+        }
+
+        $this->storeStripeSessionSnapshot($pago, $session);
+        PostulanteStateManager::sync($postulante->fresh());
+
         return redirect()
             ->route('pagos.index')
-            ->with('inscripcion_status', 'Stripe devolvio la sesion de pago correctamente. Estamos confirmando el resultado final del pago.');
+            ->with('inscripcion_status', 'Stripe devolvio la sesion de pago. Aun estamos esperando la confirmacion final del cobro.');
     }
 
     public function stripeCancel(): RedirectResponse
@@ -271,7 +320,24 @@ class PagoController extends Controller
             return true;
         }
 
+        if ($this->hasPendingStripeAttempt($pago)) {
+            return false;
+        }
+
         return in_array($pago->estado, ['BORRADOR', 'OBSERVADO', 'RECHAZADO'], true);
+    }
+
+    private function hasPendingStripeAttempt(?Pago $pago): bool
+    {
+        if (! $pago || $pago->metodo_pago !== 'STRIPE') {
+            return false;
+        }
+
+        if ($this->isExpiredStripeSessionSnapshot($pago)) {
+            return false;
+        }
+
+        return $pago->estado === 'BORRADOR' && filled($pago->stripe_checkout_session_id);
     }
 
     public function statusLabel(string $estadoPago): array
@@ -299,5 +365,194 @@ class PagoController extends Controller
         }
 
         return $user->esPostulante() && $user->postulante?->id === $pago->postulante_id;
+    }
+
+    private function loadPostulanteContext(int $postulanteId): Postulante
+    {
+        return Postulante::query()
+            ->with(['inscripcion', 'pagoActual'])
+            ->findOrFail($postulanteId);
+    }
+
+    private function syncStripePaymentIfNeeded(?Pago $pago): void
+    {
+        if (! $pago || $pago->metodo_pago !== 'STRIPE') {
+            return;
+        }
+
+        if (! in_array($pago->estado, ['BORRADOR', 'OBSERVADO'], true)) {
+            return;
+        }
+
+        if (! filled($pago->stripe_checkout_session_id) || ! filled(config('services.stripe.secret'))) {
+            return;
+        }
+
+        $session = $this->fetchStripeSession($pago->stripe_checkout_session_id);
+
+        if (! $session) {
+            return;
+        }
+
+        if (! $this->isSuccessfulStripeSession($session)) {
+            if ($this->isExpiredStripeSession($session)) {
+                $this->applyExpiredStripeSession($pago, $session);
+
+                return;
+            }
+
+            $this->storeStripeSessionSnapshot($pago, $session);
+            return;
+        }
+
+        $this->applySuccessfulStripeSession($pago, $session);
+    }
+
+    private function stripeHttpClient()
+    {
+        $http = Http::withToken((string) config('services.stripe.secret'));
+
+        if (! config('services.stripe.verify_ssl', true)) {
+            $http = $http->withoutVerifying();
+        }
+
+        return $http;
+    }
+
+    private function fetchStripeSession(string $sessionId): ?array
+    {
+        if ($sessionId === '' || ! filled(config('services.stripe.secret'))) {
+            return null;
+        }
+
+        try {
+            $response = $this->stripeHttpClient()
+                ->get('https://api.stripe.com/v1/checkout/sessions/'.$sessionId);
+        } catch (ConnectionException) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        return $response->json();
+    }
+
+    private function isSuccessfulStripeSession(array $session): bool
+    {
+        $paymentStatus = (string) ($session['payment_status'] ?? '');
+        $checkoutStatus = (string) ($session['status'] ?? '');
+
+        return $paymentStatus === 'paid' || $checkoutStatus === 'complete';
+    }
+
+    private function isExpiredStripeSession(array $session): bool
+    {
+        return (string) ($session['status'] ?? '') === 'expired';
+    }
+
+    private function isExpiredStripeSessionSnapshot(?Pago $pago): bool
+    {
+        if (! $pago || ! is_array($pago->payload_pasarela)) {
+            return false;
+        }
+
+        return $this->isExpiredStripeSession($pago->payload_pasarela);
+    }
+
+    private function resolveStripePagoForSession(Postulante $postulante, string $sessionId): Pago
+    {
+        $existingSessionPago = Pago::query()
+            ->where('postulante_id', $postulante->id)
+            ->where('stripe_checkout_session_id', $sessionId)
+            ->first();
+
+        if ($existingSessionPago) {
+            return $existingSessionPago;
+        }
+
+        $latestStripePago = Pago::query()
+            ->where('postulante_id', $postulante->id)
+            ->where('metodo_pago', 'STRIPE')
+            ->latest('id')
+            ->first();
+
+        if ($latestStripePago) {
+            if ($latestStripePago->stripe_checkout_session_id !== $sessionId) {
+                $latestStripePago->update([
+                    'stripe_checkout_session_id' => $sessionId,
+                    'referencia_externa' => $sessionId,
+                ]);
+            }
+
+            return $latestStripePago->fresh();
+        }
+
+        return Pago::create([
+            'postulante_id' => $postulante->id,
+            'inscripcion_id' => $postulante->inscripcion?->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => number_format(((int) config('services.stripe.amount', 70000)) / 100, 2, '.', ''),
+            'moneda' => strtoupper((string) config('services.stripe.currency', 'BOB')),
+            'fecha_pago' => null,
+            'numero_transaccion' => '',
+            'referencia_externa' => $sessionId,
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'fecha_revision' => null,
+            'revisado_por' => null,
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => $sessionId,
+            'payload_pasarela' => null,
+        ]);
+    }
+
+    private function storeStripeSessionSnapshot(Pago $pago, array $session): void
+    {
+        $paymentIntentId = $session['payment_intent'] ?? '';
+
+        $pago->update([
+            'referencia_externa' => (string) ($session['id'] ?? $pago->referencia_externa),
+            'stripe_checkout_session_id' => (string) ($session['id'] ?? $pago->stripe_checkout_session_id),
+            'stripe_payment_intent_id' => is_string($paymentIntentId) ? $paymentIntentId : '',
+            'payload_pasarela' => $session,
+            'fecha_envio' => $pago->fecha_envio ?: now(),
+        ]);
+    }
+
+    private function applyExpiredStripeSession(Pago $pago, array $session): void
+    {
+        $this->storeStripeSessionSnapshot($pago, $session);
+
+        $pago->update([
+            'estado' => 'OBSERVADO',
+            'observacion_revision' => 'La sesion de Stripe expiro antes de confirmar el cobro. Inicia una nueva sesion para completar el pago.',
+            'fecha_revision' => now(),
+        ]);
+
+        PostulanteStateManager::sync($pago->postulante()->firstOrFail()->fresh());
+    }
+
+    private function applySuccessfulStripeSession(Pago $pago, array $session): void
+    {
+        $paymentIntentId = $session['payment_intent'] ?? '';
+
+        $pago->update([
+            'estado' => 'VALIDADO',
+            'fecha_pago' => $pago->fecha_pago ?: now()->toDateString(),
+            'fecha_envio' => $pago->fecha_envio ?: now(),
+            'fecha_revision' => now(),
+            'numero_transaccion' => is_string($paymentIntentId) ? $paymentIntentId : '',
+            'stripe_payment_intent_id' => is_string($paymentIntentId) ? $paymentIntentId : '',
+            'stripe_checkout_session_id' => (string) ($session['id'] ?? $pago->stripe_checkout_session_id),
+            'referencia_externa' => (string) ($session['id'] ?? $pago->referencia_externa),
+            'payload_pasarela' => $session,
+        ]);
+
+        PostulanteStateManager::sync($pago->postulante()->firstOrFail()->fresh());
     }
 }

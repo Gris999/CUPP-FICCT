@@ -466,6 +466,18 @@
                         </div>
                     </div>
 
+                    <div class="post-row">
+                        <div class="post-field">
+                            <label for="turno_preferido">Turno preferido</label>
+                            <select id="turno_preferido" name="turno_preferido" @disabled($readOnly)>
+                                <option value="">Selecciona tu turno preferido</option>
+                                @foreach ($turnos as $codigo => $nombre)
+                                    <option value="{{ $codigo }}" @selected(old('turno_preferido', $inscripcion?->turno_preferido) === $codigo)>{{ $nombre }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
                     <div class="post-row two">
                         <div class="post-field">
                             <label for="carrera_primera_opcion_id">Carrera de primera opcion</label>

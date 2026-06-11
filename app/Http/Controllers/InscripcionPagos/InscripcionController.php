@@ -7,6 +7,7 @@ use App\Models\Carrera;
 use App\Models\DocumentoPostulante;
 use App\Models\DocumentoRequisito;
 use App\Models\Inscripcion;
+use App\Models\Turno;
 use App\Support\PostulanteStateManager;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -36,6 +37,7 @@ class InscripcionController extends Controller
             'documentos' => $postulante->documentos()->with('requisito')->get()->keyBy('documento_requisito_id'),
             'ciudades' => $this->ciudades(),
             'sexos' => $this->sexos(),
+            'turnos' => $this->turnos(),
             'canEdit' => $this->canEditInscripcion($inscripcion),
             'lockMessage' => $this->buildLockMessage($inscripcion?->estado),
         ]);
@@ -63,6 +65,7 @@ class InscripcionController extends Controller
             'estado' => 'BORRADOR',
             'colegio_procedencia' => $validated['colegio_procedencia'] ?? '',
             'ciudad_procedencia' => $validated['ciudad_procedencia'] ?? '',
+            'turno_preferido' => $validated['turno_preferido'] ?? null,
             'carrera_primera_opcion_id' => $validated['carrera_primera_opcion_id'] ?? null,
             'carrera_segunda_opcion_id' => $validated['carrera_segunda_opcion_id'] ?? null,
             'confirmo_datos' => (bool) ($validated['confirmo_datos'] ?? false),
@@ -100,6 +103,7 @@ class InscripcionController extends Controller
             'estado' => 'ENVIADA',
             'colegio_procedencia' => $validated['colegio_procedencia'],
             'ciudad_procedencia' => $validated['ciudad_procedencia'],
+            'turno_preferido' => $validated['turno_preferido'],
             'carrera_primera_opcion_id' => $validated['carrera_primera_opcion_id'],
             'carrera_segunda_opcion_id' => $validated['carrera_segunda_opcion_id'],
             'confirmo_datos' => true,
@@ -185,6 +189,7 @@ class InscripcionController extends Controller
             'sexo' => [$submit ? 'required' : 'nullable', Rule::in(array_keys($this->sexos()))],
             'colegio_procedencia' => ['nullable', 'string', 'max:255'],
             'ciudad_procedencia' => ['nullable', 'string', 'max:255'],
+            'turno_preferido' => ['nullable', Rule::in(array_keys($this->turnos()))],
             'carrera_primera_opcion_id' => ['nullable', 'integer', Rule::exists('carreras', 'id')],
             'carrera_segunda_opcion_id' => ['nullable', 'integer', 'different:carrera_primera_opcion_id', Rule::exists('carreras', 'id')],
             'confirmo_datos' => ['nullable', 'accepted'],
@@ -194,6 +199,7 @@ class InscripcionController extends Controller
         if ($submit) {
             $rules['colegio_procedencia'][0] = 'required';
             $rules['ciudad_procedencia'][0] = 'required';
+            $rules['turno_preferido'][0] = 'required';
             $rules['carrera_primera_opcion_id'][0] = 'required';
             $rules['carrera_segunda_opcion_id'][0] = 'required';
             $rules['confirmo_datos'][0] = 'required';
@@ -248,6 +254,8 @@ class InscripcionController extends Controller
             'sexo.required' => 'Debes seleccionar tu sexo.',
             'colegio_procedencia.required' => 'Debes registrar el colegio de procedencia.',
             'ciudad_procedencia.required' => 'Debes registrar la ciudad de procedencia.',
+            'turno_preferido.required' => 'Debes seleccionar tu turno preferido.',
+            'turno_preferido.in' => 'Selecciona un turno preferido valido.',
             'carrera_primera_opcion_id.required' => 'Debes seleccionar la carrera de primera opcion.',
             'carrera_segunda_opcion_id.required' => 'Debes seleccionar la carrera de segunda opcion.',
             'carrera_segunda_opcion_id.different' => 'La segunda opcion de carrera debe ser diferente a la primera.',
@@ -323,6 +331,21 @@ class InscripcionController extends Controller
             'Trinidad' => 'Trinidad',
             'Cobija' => 'Cobija',
             'Montero' => 'Montero',
+        ];
+    }
+
+    private function turnos(): array
+    {
+        $turnos = Turno::query()
+            ->activos()
+            ->orderBy('orden')
+            ->pluck('nombre', 'codigo')
+            ->all();
+
+        return $turnos ?: [
+            'MANANA' => 'Manana',
+            'TARDE' => 'Tarde',
+            'NOCHE' => 'Noche',
         ];
     }
 

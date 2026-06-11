@@ -56,7 +56,7 @@ class VerificacionPagoController extends Controller
                         ->orWhere('carrera_segunda_opcion_id', $carreraId);
                 });
             })
-            ->orderByRaw("CASE estado WHEN 'ENVIADO' THEN 0 WHEN 'OBSERVADO' THEN 1 WHEN 'VALIDADO' THEN 2 WHEN 'RECHAZADO' THEN 3 ELSE 4 END")
+            ->orderByRaw("CASE estado WHEN 'BORRADOR' THEN 0 WHEN 'ENVIADO' THEN 1 WHEN 'OBSERVADO' THEN 2 WHEN 'VALIDADO' THEN 3 WHEN 'RECHAZADO' THEN 4 ELSE 5 END")
             ->latest();
 
         $pagos = $query->paginate(8)->withQueryString();
@@ -75,6 +75,7 @@ class VerificacionPagoController extends Controller
             'carreras' => Carrera::query()->activas()->orderBy('nombre')->get(),
             'filtros' => $request->only(['busqueda', 'estado', 'metodo_pago', 'carrera_id', 'pago']),
             'estadosPago' => [
+                'BORRADOR' => 'Pendiente de confirmacion',
                 'ENVIADO' => 'En revision',
                 'OBSERVADO' => 'Observado',
                 'VALIDADO' => 'Aprobado',
@@ -85,7 +86,7 @@ class VerificacionPagoController extends Controller
                 'STRIPE' => 'Stripe',
             ],
             'resumen' => [
-                'pendientes' => Pago::where('estado', 'ENVIADO')->count(),
+                'pendientes' => Pago::whereIn('estado', ['BORRADOR', 'ENVIADO'])->count(),
                 'observados' => Pago::where('estado', 'OBSERVADO')->count(),
                 'aprobados' => Pago::where('estado', 'VALIDADO')->count(),
                 'rechazados' => Pago::where('estado', 'RECHAZADO')->count(),

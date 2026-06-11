@@ -388,6 +388,7 @@ class ExampleTest extends TestCase
             'sexo' => 'M',
             'colegio_procedencia' => 'Colegio Florida',
             'ciudad_procedencia' => 'Santa Cruz',
+            'turno_preferido' => 'MANANA',
             'carrera_primera_opcion_id' => 1,
             'carrera_segunda_opcion_id' => 2,
             'confirmo_datos' => '1',
@@ -423,6 +424,7 @@ class ExampleTest extends TestCase
             'sexo' => 'M',
             'colegio_procedencia' => 'Colegio Florida',
             'ciudad_procedencia' => 'Santa Cruz',
+            'turno_preferido' => 'MANANA',
             'carrera_primera_opcion_id' => 1,
             'carrera_segunda_opcion_id' => 2,
             'confirmo_datos' => '1',
@@ -464,6 +466,7 @@ class ExampleTest extends TestCase
             'sexo' => 'M',
             'colegio_procedencia' => 'Colegio Florida',
             'ciudad_procedencia' => 'Santa Cruz',
+            'turno_preferido' => 'MANANA',
             'carrera_primera_opcion_id' => 1,
             'carrera_segunda_opcion_id' => 2,
             'confirmo_datos' => '1',
@@ -485,6 +488,7 @@ class ExampleTest extends TestCase
             'sexo' => 'M',
             'colegio_procedencia' => 'Otro colegio',
             'ciudad_procedencia' => 'Santa Cruz',
+            'turno_preferido' => 'TARDE',
             'carrera_primera_opcion_id' => 1,
             'carrera_segunda_opcion_id' => 2,
             'confirmo_datos' => '1',
@@ -524,6 +528,26 @@ class ExampleTest extends TestCase
             ->get(route('postulantes.index'))
             ->assertOk()
             ->assertSee('Gestion de postulantes');
+    }
+
+    public function test_postulante_management_uses_compact_dashboard_pagination(): void
+    {
+        $admin = $this->createAdminUser();
+
+        for ($index = 1; $index <= 9; $index++) {
+            $this->createPostulanteUser([
+                'email' => "pagina{$index}@cupficct.test",
+                'documento_identidad' => "PAG-{$index}",
+            ]);
+        }
+
+        $this->actingAs($admin)
+            ->get(route('postulantes.index'))
+            ->assertOk()
+            ->assertSee('dashboard-pagination', false)
+            ->assertSee('Siguiente')
+            ->assertDontSee('pagination.previous')
+            ->assertDontSee('pagination.next');
     }
 
     public function test_admin_and_coordinator_can_view_requirements_verification_module(): void
@@ -700,7 +724,47 @@ class ExampleTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Pago de inscripcion');
+        $response->assertSee('Mis documentos');
+        $response->assertDontSee('Mi grupo');
         $response->assertSee('PENDIENTE');
+    }
+
+    public function test_postulante_dashboard_unlocks_academic_package_after_inscription_is_finalized(): void
+    {
+        $user = $this->createApprovedPostulanteForPayment();
+        $postulante = $user->postulante()->with('inscripcion')->firstOrFail();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $postulante->id,
+            'inscripcion_id' => $postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'VALIDADO',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => 'pi_test_sidebar_unlock',
+            'referencia_externa' => 'cs_test_sidebar_unlock',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_pago' => now()->toDateString(),
+            'fecha_envio' => now(),
+            'fecha_revision' => now(),
+            'revisado_por' => null,
+            'stripe_payment_intent_id' => 'pi_test_sidebar_unlock',
+            'stripe_checkout_session_id' => 'cs_test_sidebar_unlock',
+            'payload_pasarela' => null,
+        ]);
+
+        \App\Support\PostulanteStateManager::sync($postulante->fresh());
+
+        $response = $this->actingAs($user->fresh())->get(route('pagos.index'));
+
+        $response->assertOk();
+        $response->assertSee('Pago de inscripcion');
+        $response->assertSee('Mis documentos');
+        $response->assertSee('Mi grupo');
+        $response->assertSee('Mi horario');
+        $response->assertSee('Mis materias');
     }
 
     public function test_postulante_cannot_send_manual_payment_before_document_approval(): void
@@ -811,6 +875,7 @@ class ExampleTest extends TestCase
         $this->assertDatabaseHas('postulantes', [
             'id' => $user->postulante->id,
             'estado_pago' => 'APROBADO',
+            'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
         ]);
     }
 
@@ -913,6 +978,207 @@ class ExampleTest extends TestCase
         $this->assertDatabaseHas('postulantes', [
             'id' => $user->postulante->id,
             'estado_pago' => 'APROBADO',
+            'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
+        ]);
+    }
+
+    public function test_payment_page_recovers_a_paid_stripe_session_when_webhook_was_not_received(): void
+    {
+        Http::fake([
+            'https://api.stripe.com/v1/checkout/sessions/cs_test_recovery' => Http::response([
+                'id' => 'cs_test_recovery',
+                'status' => 'complete',
+                'payment_status' => 'paid',
+                'payment_intent' => 'pi_test_recovery',
+            ], 200),
+        ]);
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.verify_ssl', false);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $user->postulante->id,
+            'inscripcion_id' => $user->postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => '',
+            'referencia_externa' => 'cs_test_recovery',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => 'cs_test_recovery',
+            'payload_pasarela' => null,
+        ]);
+
+        $response = $this->actingAs($user)->get(route('pagos.index'));
+
+        $response->assertOk();
+
+        $this->assertDatabaseHas('pagos', [
+            'stripe_checkout_session_id' => 'cs_test_recovery',
+            'estado' => 'VALIDADO',
+            'stripe_payment_intent_id' => 'pi_test_recovery',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'APROBADO',
+            'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
+        ]);
+    }
+
+    public function test_stripe_success_route_confirms_the_paid_session_and_closes_the_payment_stage(): void
+    {
+        Http::fake([
+            'https://api.stripe.com/v1/checkout/sessions/cs_test_success_route' => Http::response([
+                'id' => 'cs_test_success_route',
+                'status' => 'complete',
+                'payment_status' => 'paid',
+                'payment_intent' => 'pi_test_success_route',
+            ], 200),
+        ]);
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.verify_ssl', false);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $user->postulante->id,
+            'inscripcion_id' => $user->postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => '',
+            'referencia_externa' => '',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => '',
+            'payload_pasarela' => null,
+        ]);
+
+        $response = $this->actingAs($user)->get(route('pagos.stripe.success', [
+            'session_id' => 'cs_test_success_route',
+        ]));
+
+        $response->assertRedirect(route('pagos.index'));
+        $response->assertSessionHas('inscripcion_status');
+
+        $this->assertDatabaseHas('pagos', [
+            'postulante_id' => $user->postulante->id,
+            'stripe_checkout_session_id' => 'cs_test_success_route',
+            'stripe_payment_intent_id' => 'pi_test_success_route',
+            'estado' => 'VALIDADO',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'APROBADO',
+            'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
+        ]);
+    }
+
+    public function test_payment_page_hides_new_payment_options_after_stripe_payment_is_approved(): void
+    {
+        Http::fake([
+            'https://api.stripe.com/v1/checkout/sessions/cs_test_paid_ui' => Http::response([
+                'id' => 'cs_test_paid_ui',
+                'status' => 'complete',
+                'payment_status' => 'paid',
+                'payment_intent' => 'pi_test_paid_ui',
+            ], 200),
+        ]);
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.verify_ssl', false);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $user->postulante->id,
+            'inscripcion_id' => $user->postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => '',
+            'referencia_externa' => 'cs_test_paid_ui',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => 'cs_test_paid_ui',
+            'payload_pasarela' => null,
+        ]);
+
+        $response = $this->actingAs($user)->get(route('pagos.index'));
+
+        $response->assertOk();
+        $response->assertSee('Pago confirmado');
+        $response->assertSee('Pago confirmado por Stripe');
+        $response->assertSee('Etapa cerrada');
+        $response->assertDontSee('Intento registrado');
+    }
+
+    public function test_expired_stripe_session_is_marked_as_observed_and_allows_retry(): void
+    {
+        Http::fake([
+            'https://api.stripe.com/v1/checkout/sessions/cs_test_expired_ui' => Http::response([
+                'id' => 'cs_test_expired_ui',
+                'status' => 'expired',
+                'payment_status' => 'unpaid',
+                'payment_intent' => null,
+            ], 200),
+        ]);
+
+        config()->set('services.stripe.secret', 'sk_test_example');
+        config()->set('services.stripe.verify_ssl', false);
+
+        $user = $this->createApprovedPostulanteForPayment();
+
+        \App\Models\Pago::create([
+            'postulante_id' => $user->postulante->id,
+            'inscripcion_id' => $user->postulante->inscripcion->id,
+            'metodo_pago' => 'STRIPE',
+            'estado' => 'BORRADOR',
+            'monto' => 100,
+            'moneda' => 'USD',
+            'numero_transaccion' => '',
+            'referencia_externa' => 'cs_test_expired_ui',
+            'archivo_comprobante' => '',
+            'observacion_postulante' => '',
+            'observacion_revision' => '',
+            'fecha_envio' => now(),
+            'stripe_payment_intent_id' => '',
+            'stripe_checkout_session_id' => 'cs_test_expired_ui',
+            'payload_pasarela' => null,
+        ]);
+
+        $response = $this->actingAs($user)->get(route('pagos.index'));
+
+        $response->assertOk();
+        $response->assertSee('Pagar con Stripe');
+        $response->assertDontSee('Actualizar estado del pago');
+
+        $this->assertDatabaseHas('pagos', [
+            'stripe_checkout_session_id' => 'cs_test_expired_ui',
+            'estado' => 'OBSERVADO',
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'id' => $user->postulante->id,
+            'estado_pago' => 'OBSERVADO',
         ]);
     }
 
@@ -994,6 +1260,547 @@ class ExampleTest extends TestCase
         ]);
     }
 
+    public function test_academic_group_generation_creates_eleven_groups_for_701_finalized_postulantes(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(701, 'MANANA');
+
+        $result = app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $this->assertSame(701, $result['postulantes_asignados']);
+        $this->assertSame(11, $result['grupos_creados']);
+        $this->assertDatabaseCount('grupos', 11);
+        $this->assertDatabaseCount('grupo_postulantes', 701);
+        $this->assertDatabaseCount('horarios', 110);
+        $this->assertDatabaseHas('grupos', [
+            'codigo' => 'M-011',
+            'cantidad_postulantes' => 1,
+        ]);
+    }
+
+    public function test_admin_can_generate_academic_groups_from_dashboard(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $this->createFinalizedPostulantesForGroups(71, 'TARDE');
+
+        $response = $this->actingAs($admin)->post(route('grupos.generar'));
+
+        $response->assertRedirect(route('grupos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseCount('grupos', 2);
+        $this->assertDatabaseCount('grupo_postulantes', 71);
+        $this->assertDatabaseHas('grupos', [
+            'codigo' => 'T-002',
+            'cantidad_postulantes' => 1,
+        ]);
+    }
+
+    public function test_group_generation_uses_total_capacity_before_turn_preference(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(5, 'MANANA', 1);
+        $this->createFinalizedPostulantesForGroups(4, 'TARDE', 100);
+        $this->createFinalizedPostulantesForGroups(4, 'NOCHE', 200);
+
+        $result = app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $this->assertSame(13, $result['postulantes_asignados']);
+        $this->assertSame(1, $result['grupos_creados']);
+        $this->assertDatabaseCount('grupos', 1);
+        $this->assertDatabaseCount('grupo_postulantes', 13);
+        $this->assertDatabaseHas('grupos', [
+            'codigo' => 'M-001',
+            'cantidad_postulantes' => 13,
+        ]);
+    }
+
+    public function test_admin_can_view_and_update_academic_configuration(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+        $materia = \App\Models\Materia::query()->where('codigo', 'MAT')->firstOrFail();
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $turno = \App\Models\Turno::query()->where('codigo', 'MANANA')->firstOrFail();
+        $plantilla = \App\Models\PlantillaHorario::query()->where('turno_id', $turno->id)->firstOrFail();
+        $fisica = \App\Models\Materia::query()->where('codigo', 'FIS')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('academico.configuracion'))
+            ->assertOk()
+            ->assertSee('Configuracion academica')
+            ->assertSee('Matematica')
+            ->assertSee('Aula');
+
+        $response = $this->actingAs($admin)->patch(route('academico.configuracion.gestion', $gestion), [
+            'nombre' => 'CUP I-2026 Actualizado',
+            'codigo' => 'CUP-I-2026',
+            'fecha_inicio' => '2026-01-01',
+            'fecha_fin' => '2026-06-30',
+            'capacidad_maxima_grupo' => 65,
+            'estado' => 'ACTIVA',
+            'activa' => '1',
+        ]);
+
+        $response->assertRedirect(route('academico.configuracion'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('gestiones_academicas', [
+            'id' => $gestion->id,
+            'nombre' => 'CUP I-2026 Actualizado',
+            'capacidad_maxima_grupo' => 65,
+            'estado' => 'ACTIVA',
+            'activa' => true,
+        ]);
+
+        $this->actingAs($admin)->patch(route('academico.configuracion.materias.update', $materia), [
+            'codigo' => 'MAT',
+            'nombre' => 'Matematica CUP',
+            'descripcion' => 'Materia ajustada desde configuracion.',
+            'orden' => 1,
+            'activa' => '1',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('materias', [
+            'id' => $materia->id,
+            'nombre' => 'Matematica CUP',
+        ]);
+
+        $this->actingAs($admin)->patch(route('academico.configuracion.aulas.update', $aula), [
+            'codigo' => '11',
+            'piso' => 1,
+            'capacidad' => 80,
+            'activa' => '1',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('aulas', [
+            'id' => $aula->id,
+            'capacidad' => 80,
+        ]);
+
+        $this->actingAs($admin)->patch(route('academico.configuracion.turnos.update', $turno), [
+            'codigo' => 'MANANA',
+            'nombre' => 'Manana CUP',
+            'hora_inicio' => '07:00',
+            'hora_fin' => '11:45',
+            'orden' => 1,
+            'activo' => '1',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('turnos', [
+            'id' => $turno->id,
+            'nombre' => 'Manana CUP',
+            'hora_fin' => '11:45',
+        ]);
+
+        $this->actingAs($admin)->patch(route('academico.configuracion.plantillas.update', $plantilla), [
+            'materia_id' => $fisica->id,
+            'dia' => 'LUNES',
+            'hora_inicio' => '10:00',
+            'hora_fin' => '11:30',
+            'orden' => 3,
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('plantilla_horarios', [
+            'id' => $plantilla->id,
+            'materia_id' => $fisica->id,
+            'hora_inicio' => '10:00',
+            'hora_fin' => '11:30',
+            'orden' => 3,
+        ]);
+    }
+
+    public function test_postulante_can_view_assigned_schedule_after_group_generation(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $postulante = User::where('email', 'grupo1@cupficct.test')->firstOrFail();
+
+        $this->actingAs($postulante)
+            ->get(route('horarios.index'))
+            ->assertOk()
+            ->assertSee('Mi horario')
+            ->assertSee('Grupo M-001')
+            ->assertSee('Matematica')
+            ->assertSee('07:00 - 08:30')
+            ->assertSee('Docente pendiente')
+            ->assertSee('Aula pendiente');
+    }
+
+    public function test_admin_can_auto_program_group_with_available_teachers_and_rooms(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $this->createDocenteForSchedule(['email' => 'mat@cupficct.test'], 'Matematica');
+        $this->createDocenteForSchedule(['email' => 'fis@cupficct.test'], 'Fisica');
+        $this->createDocenteForSchedule(['email' => 'ing@cupficct.test'], 'Ingles');
+        $this->createDocenteForSchedule(['email' => 'com@cupficct.test'], 'Computacion');
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+
+        $response = $this->actingAs($admin)->post(route('grupos.programar-auto', $grupo));
+
+        $response->assertRedirect(route('grupos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertSame(0, \App\Models\Horario::query()->whereNull('docente_id')->orWhereNull('aula_id')->count());
+        $this->assertDatabaseHas('grupos', [
+            'id' => $grupo->id,
+            'estado' => 'PROGRAMADO',
+        ]);
+    }
+
+    public function test_postulante_can_view_subjects_after_group_generation(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $postulante = User::where('email', 'grupo1@cupficct.test')->firstOrFail();
+
+        $this->actingAs($postulante)
+            ->get(route('carga-academica.index'))
+            ->assertOk()
+            ->assertSee('Mis materias')
+            ->assertSee('Matematica')
+            ->assertSee('Fisica')
+            ->assertSee('Ingles')
+            ->assertSee('Computacion');
+    }
+
+    public function test_docente_can_view_assigned_academic_load(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule([
+            'name' => 'Laura',
+            'apellidos' => 'Morales',
+        ]);
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $this->actingAs($docente->user)
+            ->get(route('carga-academica.index'))
+            ->assertOk()
+            ->assertSee('Carga academica')
+            ->assertSee('Laura Morales')
+            ->assertSee('Grupo M-001')
+            ->assertSee('Matematica')
+            ->assertSee('Aula 11')
+            ->assertSee('1 estudiantes');
+    }
+
+    public function test_docente_without_teacher_profile_sees_pending_profile_message(): void
+    {
+        $docenteUser = $this->createDocenteUserForManagement();
+
+        $this->actingAs($docenteUser)
+            ->get(route('carga-academica.index'))
+            ->assertOk()
+            ->assertSee('Ficha docente pendiente');
+    }
+
+    public function test_finalized_postulante_without_group_sees_pending_academic_assignment(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        $postulante = User::where('email', 'grupo1@cupficct.test')->firstOrFail();
+
+        $this->actingAs($postulante)
+            ->get(route('horarios.index'))
+            ->assertOk()
+            ->assertSee('Asignacion pendiente');
+    }
+
+    public function test_admin_can_assign_docente_and_aula_to_group_schedule_block(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule();
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $response = $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ]);
+
+        $response->assertRedirect(route('grupos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('horarios', [
+            'id' => $horario->id,
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+            'estado' => 'COMPLETO',
+        ]);
+
+    }
+
+    public function test_admin_can_assign_teachers_from_dedicated_assignment_module(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule();
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('asignaciones.index', ['grupo' => $grupo->id]))
+            ->assertOk()
+            ->assertSee('Asignar docentes')
+            ->assertSee($grupo->codigo)
+            ->assertSee($horario->materia->nombre);
+
+        $response = $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'source' => 'asignaciones',
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ]);
+
+        $response->assertRedirect(route('asignaciones.index', ['grupo' => $grupo->id]));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('horarios', [
+            'id' => $horario->id,
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+            'estado' => 'COMPLETO',
+        ]);
+
+        $this->assertSame(
+            3,
+            \App\Models\Horario::query()
+                ->where('grupo_id', $grupo->id)
+                ->where('materia_id', $horario->materia_id)
+                ->where('docente_id', $docente->id)
+                ->where('aula_id', $aula->id)
+                ->where('estado', 'COMPLETO')
+                ->count()
+        );
+    }
+
+    public function test_admin_can_manage_schedules_from_dedicated_schedule_module(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule();
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $horario = \App\Models\Horario::query()->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('horarios.gestion', ['grupo' => $grupo->id]))
+            ->assertOk()
+            ->assertSee('Gestionar horarios')
+            ->assertSee($grupo->codigo)
+            ->assertSee($horario->materia->nombre);
+
+        $response = $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'source' => 'horarios',
+            'grupo_filtro' => $grupo->id,
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ]);
+
+        $response->assertRedirect(route('horarios.gestion', ['grupo' => $grupo->id]));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('horarios', [
+            'id' => $horario->id,
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+            'estado' => 'COMPLETO',
+        ]);
+    }
+
+    public function test_schedule_assignment_rejects_docente_and_aula_conflicts(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule();
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(71, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horarios = \App\Models\Horario::query()
+            ->where('dia', 'LUNES')
+            ->where('hora_inicio', '07:00')
+            ->orderBy('grupo_id')
+            ->take(2)
+            ->get();
+
+        $this->assertCount(2, $horarios);
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horarios[0]), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $response = $this->actingAs($admin)->patch(route('horarios.update', $horarios[1]), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ]);
+
+        $response->assertRedirect(route('grupos.index'));
+        $response->assertSessionHasErrors("horario_{$horarios[1]->id}");
+
+        $this->assertDatabaseHas('horarios', [
+            'id' => $horarios[1]->id,
+            'docente_id' => null,
+            'aula_id' => null,
+            'estado' => 'PENDIENTE',
+        ]);
+    }
+
+    public function test_admin_and_coordinator_can_view_teacher_management_module(): void
+    {
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($admin)
+            ->get(route('docentes.index'))
+            ->assertOk()
+            ->assertSee('Gestionar docentes');
+
+        $this->actingAs($coordinador)
+            ->get(route('docentes.index'))
+            ->assertOk()
+            ->assertSee('Gestionar docentes');
+    }
+
+    public function test_admin_can_register_a_teacher_profile_for_docente_user(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $response = $this->actingAs($admin)->post(route('docentes.store'), [
+            'name' => 'Mariela',
+            'apellidos' => 'Rojas',
+            'email' => 'mariela.rojas@cupficct.test',
+            'telefono' => '+59170030001',
+            'documento_identidad' => 'DOC-MAR-001',
+            'direccion' => 'FICCT - CUP',
+            'codigo_docente' => 'DOC-CUP-001',
+            'especialidad' => 'Matematica',
+            'estado' => 'HABILITADO',
+            'activo' => '1',
+            'observaciones' => 'Docente habilitado para el CUP.',
+        ]);
+
+        $response->assertRedirect(route('docentes.index'));
+        $response->assertSessionHas('docentes_status');
+        $response->assertSessionHas('docente_credentials');
+
+        $docenteUser = User::where('email', 'mariela.rojas@cupficct.test')->firstOrFail();
+
+        $this->assertDatabaseHas('docentes', [
+            'user_id' => $docenteUser->id,
+            'codigo_docente' => 'DOC-CUP-001',
+            'especialidad' => 'Matematica',
+            'estado' => 'HABILITADO',
+        ]);
+
+        $this->assertTrue($docenteUser->esDocente());
+    }
+
+    public function test_coordinator_can_update_and_toggle_teacher_status(): void
+    {
+        $coordinador = $this->createCoordinadorUser();
+        $docente = $this->createDocenteForSchedule([
+            'email' => 'docente-editar@cupficct.test',
+        ]);
+
+        $response = $this->actingAs($coordinador)->put(route('docentes.update', $docente), [
+            'name' => $docente->user->name,
+            'apellidos' => $docente->user->apellidos,
+            'email' => $docente->user->email,
+            'telefono' => $docente->user->telefono,
+            'documento_identidad' => $docente->user->documento_identidad,
+            'direccion' => $docente->user->direccion,
+            'codigo_docente' => 'DOC-CUP-EDIT',
+            'especialidad' => 'Fisica',
+            'estado' => 'HABILITADO',
+            'activo' => '1',
+            'observaciones' => 'Actualizado por coordinacion.',
+        ]);
+
+        $response->assertRedirect(route('docentes.index', ['editar' => $docente->id]));
+        $response->assertSessionHas('docentes_status');
+
+        $this->assertDatabaseHas('docentes', [
+            'id' => $docente->id,
+            'codigo_docente' => 'DOC-CUP-EDIT',
+            'especialidad' => 'Fisica',
+        ]);
+
+        $this->actingAs($coordinador)
+            ->patch(route('docentes.estado', $docente))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('docentes', [
+            'id' => $docente->id,
+            'estado' => 'INHABILITADO',
+        ]);
+    }
+
+    public function test_admin_can_reset_teacher_password_and_receive_new_credentials(): void
+    {
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule([
+            'email' => 'reset-docente@cupficct.test',
+        ]);
+        $oldPassword = $docente->user->password;
+
+        $response = $this->actingAs($admin)->patch(route('docentes.password', $docente));
+
+        $response->assertRedirect();
+        $response->assertSessionHas('docente_credentials');
+
+        $docente->user->refresh();
+
+        $this->assertNotSame($oldPassword, $docente->user->password);
+        $this->assertTrue($docente->user->activo);
+    }
+
     private function createAdminUser(array $attributes = []): User
     {
         $rolAdministrador = Rol::where('nombre', 'Administrador')->firstOrFail();
@@ -1007,6 +1814,29 @@ class ExampleTest extends TestCase
     private function createCoordinadorUser(array $attributes = []): User
     {
         $rol = Rol::where('nombre', 'Coordinador Academico')->firstOrFail();
+
+        return User::factory()->create(array_merge([
+            'rol_id' => $rol->id,
+            'activo' => true,
+        ], $attributes));
+    }
+
+    private function createDocenteForSchedule(array $attributes = [], string $especialidad = 'Docente CUP'): \App\Models\Docente
+    {
+        $user = $this->createDocenteUserForManagement($attributes);
+
+        return \App\Models\Docente::create([
+            'user_id' => $user->id,
+            'codigo_docente' => 'DOC-'.$user->id,
+            'especialidad' => $especialidad,
+            'estado' => 'HABILITADO',
+            'observaciones' => '',
+        ]);
+    }
+
+    private function createDocenteUserForManagement(array $attributes = []): User
+    {
+        $rol = Rol::where('nombre', 'Docente')->firstOrFail();
 
         return User::factory()->create(array_merge([
             'rol_id' => $rol->id,
@@ -1056,6 +1886,7 @@ class ExampleTest extends TestCase
             'sexo' => 'M',
             'colegio_procedencia' => 'Colegio Florida',
             'ciudad_procedencia' => 'Santa Cruz',
+            'turno_preferido' => 'MANANA',
             'carrera_primera_opcion_id' => 1,
             'carrera_segunda_opcion_id' => 2,
             'confirmo_datos' => '1',
@@ -1092,6 +1923,58 @@ class ExampleTest extends TestCase
         auth()->logout();
 
         return $user->fresh();
+    }
+
+    private function seedAcademicBase(): void
+    {
+        $this->seed([
+            \Database\Seeders\GestionAcademicaSeeder::class,
+            \Database\Seeders\MateriasSeeder::class,
+            \Database\Seeders\AulasSeeder::class,
+            \Database\Seeders\TurnosSeeder::class,
+            \Database\Seeders\PlantillaHorariosSeeder::class,
+        ]);
+    }
+
+    private function createFinalizedPostulantesForGroups(int $total, string $turnoPreferido, int $startIndex = 1): void
+    {
+        $rolId = Rol::where('nombre', 'Postulante')->firstOrFail()->id;
+
+        for ($index = $startIndex; $index < $startIndex + $total; $index++) {
+            $user = User::factory()->create([
+                'rol_id' => $rolId,
+                'email' => "grupo{$index}@cupficct.test",
+                'documento_identidad' => "GRP-{$index}",
+                'activo' => true,
+            ]);
+
+            $postulante = \App\Models\Postulante::create([
+                'user_id' => $user->id,
+                'codigo_postulante' => sprintf('PST-GRP-%05d', $index),
+                'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
+                'estado_inscripcion' => 'APROBADA',
+                'estado_documentos' => 'APROBADO',
+                'estado_pago' => 'APROBADO',
+                'estado_resultado' => 'NO_DISPONIBLE',
+                'estado_grupo' => 'NO_ASIGNADO',
+                'estado_evaluacion' => 'NO_HABILITADA',
+                'observaciones' => '',
+            ]);
+
+            \App\Models\Inscripcion::create([
+                'postulante_id' => $postulante->id,
+                'codigo_inscripcion' => sprintf('INS-GRP-%05d', $index),
+                'estado' => 'APROBADA',
+                'colegio_procedencia' => 'Colegio de prueba',
+                'ciudad_procedencia' => 'Santa Cruz',
+                'turno_preferido' => $turnoPreferido,
+                'carrera_primera_opcion_id' => 1,
+                'carrera_segunda_opcion_id' => 2,
+                'confirmo_datos' => true,
+                'fecha_envio' => now(),
+                'observaciones' => '',
+            ]);
+        }
     }
 
     private function createManualPaymentForReview(array $attributes = []): User

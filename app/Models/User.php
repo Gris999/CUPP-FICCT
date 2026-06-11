@@ -45,6 +45,11 @@ class User extends Authenticatable
         return $this->hasOne(Postulante::class);
     }
 
+    public function docente(): HasOne
+    {
+        return $this->hasOne(Docente::class);
+    }
+
     public function getNombreCompletoAttribute(): string
     {
         return trim($this->name.' '.($this->apellidos ?? ''));
@@ -63,6 +68,11 @@ class User extends Authenticatable
     public function esPostulante(): bool
     {
         return $this->rol?->nombre === 'Postulante';
+    }
+
+    public function esDocente(): bool
+    {
+        return $this->rol?->nombre === 'Docente';
     }
 
     public function puedeGestionarPostulantes(): bool

@@ -4,6 +4,14 @@ use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\PerfilController;
 use App\Http\Controllers\Auth\UsuarioController;
+use App\Http\Controllers\AcademicoDocenteGrupos\AsignacionController;
+use App\Http\Controllers\AcademicoDocenteGrupos\CargaAcademicaController;
+use App\Http\Controllers\AcademicoDocenteGrupos\ConfiguracionAcademicaController;
+use App\Http\Controllers\AcademicoDocenteGrupos\DocenteController;
+use App\Http\Controllers\AcademicoDocenteGrupos\GrupoAcademicoController;
+use App\Http\Controllers\AcademicoDocenteGrupos\GrupoHorarioController;
+use App\Http\Controllers\AcademicoDocenteGrupos\HorarioController;
+use App\Http\Controllers\AcademicoDocenteGrupos\PostulanteAcademicoController;
 use App\Http\Controllers\InscripcionPagos\InscripcionController;
 use App\Http\Controllers\InscripcionPagos\PagoController;
 use App\Http\Controllers\InscripcionPagos\PostulanteController;
@@ -95,29 +103,32 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/academico/configuracion', function () {
-        return view('academico-docente-grupos.configuracion-academica');
-    })->name('academico.configuracion');
+    Route::get('/academico/configuracion', [ConfiguracionAcademicaController::class, 'index'])->name('academico.configuracion');
+    Route::patch('/academico/configuracion/gestiones/{gestion}', [ConfiguracionAcademicaController::class, 'updateGestion'])->name('academico.configuracion.gestion');
+    Route::post('/academico/configuracion/materias', [ConfiguracionAcademicaController::class, 'storeMateria'])->name('academico.configuracion.materias.store');
+    Route::patch('/academico/configuracion/materias/{materia}', [ConfiguracionAcademicaController::class, 'updateMateria'])->name('academico.configuracion.materias.update');
+    Route::post('/academico/configuracion/aulas', [ConfiguracionAcademicaController::class, 'storeAula'])->name('academico.configuracion.aulas.store');
+    Route::patch('/academico/configuracion/aulas/{aula}', [ConfiguracionAcademicaController::class, 'updateAula'])->name('academico.configuracion.aulas.update');
+    Route::post('/academico/configuracion/turnos', [ConfiguracionAcademicaController::class, 'storeTurno'])->name('academico.configuracion.turnos.store');
+    Route::patch('/academico/configuracion/turnos/{turno}', [ConfiguracionAcademicaController::class, 'updateTurno'])->name('academico.configuracion.turnos.update');
+    Route::patch('/academico/configuracion/plantillas/{plantilla}', [ConfiguracionAcademicaController::class, 'updatePlantilla'])->name('academico.configuracion.plantillas.update');
 
-    Route::get('/docentes', function () {
-        return view('academico-docente-grupos.docentes');
-    })->name('docentes.index');
+    Route::get('/docentes', [DocenteController::class, 'index'])->name('docentes.index');
+    Route::post('/docentes', [DocenteController::class, 'store'])->name('docentes.store');
+    Route::put('/docentes/{docente}', [DocenteController::class, 'update'])->name('docentes.update');
+    Route::patch('/docentes/{docente}/estado', [DocenteController::class, 'toggleStatus'])->name('docentes.estado');
+    Route::patch('/docentes/{docente}/password', [DocenteController::class, 'resetPassword'])->name('docentes.password');
 
-    Route::get('/grupos', function () {
-        return view('academico-docente-grupos.grupos');
-    })->name('grupos.index');
+    Route::get('/grupos', [GrupoAcademicoController::class, 'index'])->name('grupos.index');
+    Route::post('/grupos/generar', [GrupoAcademicoController::class, 'generate'])->name('grupos.generar');
+    Route::post('/grupos/{grupo}/programar-auto', [GrupoAcademicoController::class, 'autoProgram'])->name('grupos.programar-auto');
+    Route::patch('/horarios/{horario}', [GrupoHorarioController::class, 'update'])->name('horarios.update');
 
-    Route::get('/asignaciones', function () {
-        return view('academico-docente-grupos.asignacion-docente');
-    })->name('asignaciones.index');
+    Route::get('/asignaciones', [AsignacionController::class, 'index'])->name('asignaciones.index');
+    Route::get('/academico/horarios', [HorarioController::class, 'index'])->name('horarios.gestion');
 
-    Route::get('/horarios', function () {
-        return view('academico-docente-grupos.horarios');
-    })->name('horarios.index');
-
-    Route::get('/carga-academica', function () {
-        return view('academico-docente-grupos.carga-academica');
-    })->name('carga-academica.index');
+    Route::get('/horarios', [PostulanteAcademicoController::class, 'horario'])->name('horarios.index');
+    Route::get('/carga-academica', [CargaAcademicaController::class, 'index'])->name('carga-academica.index');
 
     /*
     |--------------------------------------------------------------------------

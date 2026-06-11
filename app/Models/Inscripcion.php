@@ -16,6 +16,7 @@ class Inscripcion extends Model
         'estado',
         'colegio_procedencia',
         'ciudad_procedencia',
+        'turno_preferido',
         'carrera_primera_opcion_id',
         'carrera_segunda_opcion_id',
         'confirmo_datos',
