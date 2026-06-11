@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Sistema CUP FICCT')</title>
     <style>
         body {
@@ -44,6 +45,7 @@
             margin-top: 0;
         }
     </style>
+    @stack('page_styles')
 </head>
 <body>
     <header>
@@ -53,16 +55,18 @@
     <nav>
         <a href="{{ route('login') }}">Login</a>
         <a href="{{ route('postulantes.registro') }}">Registro Postulante</a>
-        <a href="{{ route('inscripcion.index') }}">Inscripción</a>
-        <a href="{{ route('academico.configuracion') }}">Académico</a>
+        <a href="{{ route('inscripcion.index') }}">Inscripcion</a>
+        <a href="{{ route('academico.configuracion') }}">Academico</a>
         <a href="{{ route('docentes.index') }}">Docentes</a>
         <a href="{{ route('notas.index') }}">Notas</a>
         <a href="{{ route('reportes.index') }}">Reportes</a>
-        <a href="{{ route('bitacora.index') }}">Bitácora</a>
+        <a href="{{ route('bitacora.index') }}">Bitacora</a>
     </nav>
 
     <main>
         @yield('content')
     </main>
+
+    @stack('page_scripts')
 </body>
 </html>

@@ -12,6 +12,7 @@ use App\Http\Controllers\InscripcionPagos\RequisitoController;
 use App\Http\Controllers\InscripcionPagos\VerificacionPagoController;
 use App\Http\Controllers\InscripcionPagos\VerificacionRequisitosController;
 use App\Http\Controllers\StripeWebhookController;
+use App\Http\Controllers\VoiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -166,4 +167,13 @@ Route::middleware('auth')->group(function () {
     Route::get('/bitacora', function () {
         return view('reportes-auditoria.bitacora');
     })->name('bitacora.index');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Asistente de Voz
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('/voice/consultas', [VoiceController::class, 'index'])->name('voice.index');
+    Route::post('/voice/query', [VoiceController::class, 'query'])->name('voice.query');
 });

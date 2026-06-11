@@ -11,6 +11,7 @@ return [
                     ['label' => 'Gestionar perfil', 'route' => 'perfil.index', 'enabled' => true],
                     ['label' => 'Gestionar usuarios y roles', 'route' => 'usuarios.index', 'enabled' => true],
                     ['label' => 'Importar usuarios por lote', 'enabled' => false],
+                    ['label' => 'Consultas por voz', 'route' => 'voice.index', 'enabled' => true],
                 ],
             ],
             [
@@ -68,6 +69,7 @@ return [
                 'icon' => 'shield',
                 'items' => [
                     ['label' => 'Gestionar perfil', 'route' => 'perfil.index', 'enabled' => true],
+                    ['label' => 'Consultas por voz', 'route' => 'voice.index', 'enabled' => true],
                 ],
             ],
             [
