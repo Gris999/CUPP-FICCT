@@ -12,6 +12,9 @@ use App\Http\Controllers\AcademicoDocenteGrupos\GrupoAcademicoController;
 use App\Http\Controllers\AcademicoDocenteGrupos\GrupoHorarioController;
 use App\Http\Controllers\AcademicoDocenteGrupos\HorarioController;
 use App\Http\Controllers\AcademicoDocenteGrupos\PostulanteAcademicoController;
+use App\Http\Controllers\EvaluacionAdmision\AsistenciaController;
+use App\Http\Controllers\EvaluacionAdmision\CierreNotaController;
+use App\Http\Controllers\EvaluacionAdmision\NotaController;
 use App\Http\Controllers\InscripcionPagos\InscripcionController;
 use App\Http\Controllers\InscripcionPagos\PagoController;
 use App\Http\Controllers\InscripcionPagos\PostulanteController;
@@ -136,17 +139,14 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/asistencias', function () {
-        return view('evaluacion-admision.asistencia');
-    })->name('asistencias.index');
+    Route::get('/asistencias', [AsistenciaController::class, 'index'])->name('asistencias.index');
+    Route::post('/asistencias', [AsistenciaController::class, 'store'])->name('asistencias.store');
 
-    Route::get('/notas', function () {
-        return view('evaluacion-admision.notas');
-    })->name('notas.index');
+    Route::get('/notas', [NotaController::class, 'index'])->name('notas.index');
+    Route::post('/notas', [NotaController::class, 'store'])->name('notas.store');
 
-    Route::get('/notas/cierre', function () {
-        return view('evaluacion-admision.cierre-notas');
-    })->name('notas.cierre');
+    Route::get('/notas/cierre', [CierreNotaController::class, 'index'])->name('notas.cierre');
+    Route::post('/notas/cierre', [CierreNotaController::class, 'store'])->name('notas.cierre.store');
 
     Route::get('/resultados-academicos', function () {
         return view('evaluacion-admision.resultados-academicos');

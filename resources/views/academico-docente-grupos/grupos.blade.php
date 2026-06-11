@@ -44,6 +44,14 @@
     .group-badge { display: inline-flex; width: fit-content; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255, 139, 31, 0.26); color: #ffcf8c; background: rgba(255, 139, 31, 0.12); font-weight: 800; font-size: 0.78rem; text-transform: uppercase; }
     .group-schedule { display: grid; gap: 10px; }
     .group-schedule-row { display: grid; grid-template-columns: 110px 1fr; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 14px; background: rgba(12, 15, 20, 0.82); }
+    .group-student-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .group-day-grid, .group-subject-grid { display: grid; gap: 16px; }
+    .group-day-card, .group-subject-card { border: 1px solid var(--border-soft); border-radius: 18px; background: rgba(12, 15, 20, 0.82); padding: 18px; display: grid; gap: 14px; }
+    .group-day-card h3, .group-subject-card h3 { margin: 0; }
+    .group-block-row { display: grid; grid-template-columns: 145px 1fr 1fr; gap: 14px; padding: 12px; border-radius: 14px; border: 1px solid rgba(255, 139, 31, 0.14); background: rgba(255, 139, 31, 0.07); }
+    .group-block-time { color: #ffcf8c; font-weight: 900; }
+    .group-block-main strong, .group-block-detail strong { display: block; }
+    .group-block-detail, .group-block-soft { color: var(--text-soft); }
     .group-programming { display: grid; gap: 10px; }
     .group-card-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
     .group-card-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -60,7 +68,8 @@
     .group-table small { color: var(--text-soft); }
     .group-row-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
     .group-empty { padding: 28px; }
-    @media (max-width: 1100px) { .group-header, .group-summary, .group-programming-row { grid-template-columns: 1fr; } .group-header { display: grid; } .group-card-head { display: grid; } .group-card-actions { justify-content: flex-start; } }
+    @media (max-width: 1100px) { .group-header, .group-summary, .group-programming-row, .group-student-summary { grid-template-columns: 1fr; } .group-header { display: grid; } .group-card-head { display: grid; } .group-card-actions { justify-content: flex-start; } }
+    @media (max-width: 800px) { .group-block-row { grid-template-columns: 1fr; } }
 </style>
 @endpush
 
@@ -158,25 +167,71 @@
             @endif
         @else
             @if ($asignacion)
-                @php($grupo = $asignacion->grupo)
                 <article class="group-panel">
                     <div class="group-header">
                         <div>
                             <h2>{{ $grupo->nombre }}</h2>
-                            <p>Turno {{ $grupo->turno?->nombre }}. Tu programacion academica se mostrara con docentes y aulas cuando el coordinador complete la asignacion.</p>
+                            <p>Tu grupo del CUP ya fue asignado. Aqui puedes revisar turno, materias, docentes, aulas y el horario semanal real de tu programacion.</p>
                         </div>
                         <span class="group-badge">{{ $asignacion->estado }}</span>
                     </div>
 
-                    <div class="group-schedule">
-                        @foreach ($grupo->horarios->sortBy(['dia', 'hora_inicio']) as $horario)
-                            <div class="group-schedule-row">
-                                <strong>{{ $horario->dia }}</strong>
-                                <span>{{ $horario->materia?->nombre }} | {{ $horario->hora_inicio }} - {{ $horario->hora_fin }}</span>
-                            </div>
-                        @endforeach
+                    <div class="group-student-summary">
+                        <div class="group-stat"><span>Codigo de grupo</span><strong>{{ $grupo->codigo }}</strong></div>
+                        <div class="group-stat"><span>Turno</span><strong>{{ $grupo->turno?->nombre ?: 'Pendiente' }}</strong></div>
+                        <div class="group-stat"><span>Bloques semanales</span><strong>{{ $grupo->horarios->count() }}</strong></div>
                     </div>
                 </article>
+
+                <section class="group-day-grid">
+                    @forelse ($horariosPorDia as $dia => $bloques)
+                        <article class="group-day-card">
+                            <h3>{{ ucfirst(strtolower($dia)) }}</h3>
+
+                            @foreach ($bloques as $horario)
+                                <div class="group-block-row">
+                                    <div class="group-block-time">{{ $horario->hora_inicio }} - {{ $horario->hora_fin }}</div>
+                                    <div class="group-block-main">
+                                        <strong>{{ $horario->materia?->nombre ?: 'Materia pendiente' }}</strong>
+                                        <span class="group-block-soft">{{ $horario->estado }}</span>
+                                    </div>
+                                    <div class="group-block-detail">
+                                        <strong>{{ $horario->docente?->user?->nombre_completo ?: 'Docente pendiente' }}</strong>
+                                        <span>{{ $horario->aula ? 'Aula '.$horario->aula->codigo : 'Aula pendiente' }}</span>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </article>
+                    @empty
+                        <article class="group-empty">
+                            <h2>Horario pendiente</h2>
+                            <p>Tu grupo ya existe, pero aun no tiene bloques horarios generados.</p>
+                        </article>
+                    @endforelse
+                </section>
+
+                <section class="group-subject-grid">
+                    @foreach ($materias as $item)
+                        <article class="group-subject-card">
+                            <div class="group-card-head">
+                                <div>
+                                    <span class="group-badge">{{ $item['materia']->codigo }}</span>
+                                    <h3>{{ $item['materia']->nombre }}</h3>
+                                </div>
+                                <span class="group-soft">{{ $item['bloques']->count() }} bloques</span>
+                            </div>
+
+                            <div class="group-schedule">
+                                @foreach ($item['bloques'] as $horario)
+                                    <div class="group-schedule-row">
+                                        <strong>{{ $horario->dia }}</strong>
+                                        <span>{{ $horario->hora_inicio }} - {{ $horario->hora_fin }} | {{ $horario->docente?->user?->nombre_completo ?: 'Docente pendiente' }} | {{ $horario->aula ? 'Aula '.$horario->aula->codigo : 'Aula pendiente' }}</span>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </article>
+                    @endforeach
+                </section>
             @else
                 <article class="group-empty">
                     <h2>Asignacion pendiente</h2>

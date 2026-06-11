@@ -1432,6 +1432,29 @@ class ExampleTest extends TestCase
             ->assertSee('Aula pendiente');
     }
 
+    public function test_postulante_can_view_assigned_group_details_after_group_generation(): void
+    {
+        $this->seedAcademicBase();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $postulante = User::where('email', 'grupo1@cupficct.test')->firstOrFail();
+
+        $this->actingAs($postulante)
+            ->get(route('grupos.index'))
+            ->assertOk()
+            ->assertSee('Mi grupo')
+            ->assertSee('Grupo M-001')
+            ->assertSee('Codigo de grupo')
+            ->assertSee('M-001')
+            ->assertSee('Manana')
+            ->assertSee('Matematica')
+            ->assertSee('07:00 - 08:30')
+            ->assertSee('Docente pendiente')
+            ->assertSee('Aula pendiente');
+    }
+
     public function test_admin_can_auto_program_group_with_available_teachers_and_rooms(): void
     {
         $this->seedAcademicBase();
@@ -1493,6 +1516,7 @@ class ExampleTest extends TestCase
         $horario = \App\Models\Horario::query()
             ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
             ->firstOrFail();
+        $estudianteAsignado = $horario->grupo->postulantes->firstOrFail()->postulante->user->nombre_completo;
 
         $this->actingAs($admin)->patch(route('horarios.update', $horario), [
             'docente_id' => $docente->id,
@@ -1507,7 +1531,444 @@ class ExampleTest extends TestCase
             ->assertSee('Grupo M-001')
             ->assertSee('Matematica')
             ->assertSee('Aula 11')
-            ->assertSee('1 estudiantes');
+            ->assertSee('1 estudiantes')
+            ->assertSee('Estudiantes asignados')
+            ->assertSee($estudianteAsignado);
+    }
+
+    public function test_docente_can_view_attendance_module_for_assigned_schedule(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Mario', 'apellidos' => 'Perez'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $fecha = $this->attendanceDateForDay($horario->dia);
+
+        $this->actingAs($docente->user)
+            ->get(route('asistencias.index', ['horario' => $horario->id, 'fecha' => $fecha]))
+            ->assertOk()
+            ->assertSee('Registrar asistencia')
+            ->assertSee('Grupo M-001')
+            ->assertSee('Matematica')
+            ->assertSee('Mario Perez');
+    }
+
+    public function test_docente_can_register_attendance_for_group_students(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Mario', 'apellidos' => 'Perez'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(2, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $grupoPostulantes = $horario->grupo->postulantes()->with('postulante.user')->get()->values();
+        $fecha = $this->attendanceDateForDay($horario->dia);
+
+        $response = $this->actingAs($docente->user)->post(route('asistencias.store'), [
+            'horario_id' => $horario->id,
+            'fecha' => $fecha,
+            'estados' => [
+                $grupoPostulantes[0]->postulante_id => 'PRESENTE',
+                $grupoPostulantes[1]->postulante_id => 'AUSENTE',
+            ],
+            'observaciones' => [
+                $grupoPostulantes[0]->postulante_id => '',
+                $grupoPostulantes[1]->postulante_id => 'Falto con aviso.',
+            ],
+        ]);
+
+        $response->assertRedirect(route('asistencias.index', ['horario' => $horario->id, 'fecha' => $fecha]));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertTrue(
+            \App\Models\Asistencia::query()
+                ->where('horario_id', $horario->id)
+                ->where('postulante_id', $grupoPostulantes[0]->postulante_id)
+                ->whereDate('fecha', $fecha)
+                ->where('estado', 'PRESENTE')
+                ->where('registrado_por', $docente->user_id)
+                ->exists()
+        );
+
+        $this->assertTrue(
+            \App\Models\Asistencia::query()
+                ->where('horario_id', $horario->id)
+                ->where('postulante_id', $grupoPostulantes[1]->postulante_id)
+                ->whereDate('fecha', $fecha)
+                ->where('estado', 'AUSENTE')
+                ->where('observacion', 'Falto con aviso.')
+                ->where('registrado_por', $docente->user_id)
+                ->exists()
+        );
+    }
+
+    public function test_docente_cannot_register_attendance_for_schedule_not_assigned_to_them(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docenteAsignado = $this->createDocenteForSchedule(['email' => 'asignado@cupficct.test'], 'Matematica');
+        $docenteAjeno = $this->createDocenteForSchedule(['email' => 'ajeno@cupficct.test'], 'Fisica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docenteAsignado->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
+        $fecha = $this->attendanceDateForDay($horario->dia);
+
+        $this->actingAs($docenteAjeno->user)
+            ->post(route('asistencias.store'), [
+                'horario_id' => $horario->id,
+                'fecha' => $fecha,
+                'estados' => [$postulanteId => 'PRESENTE'],
+                'observaciones' => [$postulanteId => ''],
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_docente_can_view_grade_module_for_assigned_schedule(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $this->actingAs($docente->user)
+            ->get(route('notas.index', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+            ->assertOk()
+            ->assertSee('Registrar notas')
+            ->assertSee('Grupo M-001')
+            ->assertSee('Matematica')
+            ->assertSee('PARCIAL_1');
+    }
+
+    public function test_docente_can_register_grades_for_group_students(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(2, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $grupoPostulantes = $horario->grupo->postulantes()->with('postulante.user')->get()->values();
+
+        $response = $this->actingAs($docente->user)->post(route('notas.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'fecha_evaluacion' => now()->toDateString(),
+            'notas' => [
+                $grupoPostulantes[0]->postulante_id => 78.5,
+                $grupoPostulantes[1]->postulante_id => 64,
+            ],
+            'observaciones' => [
+                $grupoPostulantes[0]->postulante_id => 'Buen desempeño.',
+                $grupoPostulantes[1]->postulante_id => 'Debe reforzar ejercicios.',
+            ],
+        ]);
+
+        $response->assertRedirect(route('notas.index', [
+            'horario' => $horario->id,
+            'tipo' => 'PARCIAL_1',
+            'fecha' => now()->toDateString(),
+        ]));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertTrue(
+            \App\Models\Nota::query()
+                ->where('horario_id', $horario->id)
+                ->where('postulante_id', $grupoPostulantes[0]->postulante_id)
+                ->where('tipo_evaluacion', 'PARCIAL_1')
+                ->where('nota', 78.5)
+                ->where('observacion', 'Buen desempeño.')
+                ->where('registrado_por', $docente->user_id)
+                ->exists()
+        );
+
+        $this->assertTrue(
+            \App\Models\Nota::query()
+                ->where('horario_id', $horario->id)
+                ->where('postulante_id', $grupoPostulantes[1]->postulante_id)
+                ->where('tipo_evaluacion', 'PARCIAL_1')
+                ->where('nota', 64)
+                ->where('observacion', 'Debe reforzar ejercicios.')
+                ->where('registrado_por', $docente->user_id)
+                ->exists()
+        );
+    }
+
+    public function test_docente_cannot_register_grades_for_schedule_not_assigned_to_them(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $docenteAsignado = $this->createDocenteForSchedule(['email' => 'mat-grade@cupficct.test'], 'Matematica');
+        $docenteAjeno = $this->createDocenteForSchedule(['email' => 'fis-grade@cupficct.test'], 'Fisica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docenteAsignado->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
+
+        $this->actingAs($docenteAjeno->user)
+            ->post(route('notas.store'), [
+                'horario_id' => $horario->id,
+                'tipo_evaluacion' => 'PARCIAL_1',
+                'fecha_evaluacion' => now()->toDateString(),
+                'notas' => [$postulanteId => 70],
+                'observaciones' => [$postulanteId => ''],
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_coordinador_can_view_grade_closure_module(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($coordinador)
+            ->get(route('notas.cierre'))
+            ->assertOk()
+            ->assertSee('Cerrar registro de notas');
+    }
+
+    public function test_coordinador_can_close_grades_when_all_students_have_scores(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(2, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $grupoPostulantes = $horario->grupo->postulantes()->get()->values();
+
+        $this->actingAs($docente->user)->post(route('notas.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'fecha_evaluacion' => now()->toDateString(),
+            'notas' => [
+                $grupoPostulantes[0]->postulante_id => 80,
+                $grupoPostulantes[1]->postulante_id => 90,
+            ],
+            'observaciones' => [
+                $grupoPostulantes[0]->postulante_id => '',
+                $grupoPostulantes[1]->postulante_id => '',
+            ],
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'observacion' => 'Cierre validado por coordinacion.',
+        ]);
+
+        $response->assertRedirect(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('cierre_notas', [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'cerrado_por' => $coordinador->id,
+            'estado' => 'CERRADO',
+            'observacion' => 'Cierre validado por coordinacion.',
+        ]);
+    }
+
+    public function test_coordinador_cannot_close_grades_when_some_students_are_missing_scores(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(2, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
+
+        $this->actingAs($docente->user)->post(route('notas.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'fecha_evaluacion' => now()->toDateString(),
+            'notas' => [
+                $postulanteId => 75,
+            ],
+            'observaciones' => [
+                $postulanteId => '',
+            ],
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->from(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+            ->post(route('notas.cierre.store'), [
+                'horario_id' => $horario->id,
+                'tipo_evaluacion' => 'PARCIAL_1',
+                'observacion' => '',
+            ]);
+
+        $response->assertRedirect(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']));
+        $response->assertSessionHasErrors('cierre');
+
+        $this->assertDatabaseMissing('cierre_notas', [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+        ]);
+    }
+
+    public function test_docente_cannot_edit_grades_after_closure(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
+        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $horario = \App\Models\Horario::query()
+            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
+            ->firstOrFail();
+
+        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
+            'docente_id' => $docente->id,
+            'aula_id' => $aula->id,
+        ])->assertRedirect(route('grupos.index'));
+
+        $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
+
+        $this->actingAs($docente->user)->post(route('notas.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'fecha_evaluacion' => now()->toDateString(),
+            'notas' => [
+                $postulanteId => 82,
+            ],
+            'observaciones' => [
+                $postulanteId => 'Primera carga.',
+            ],
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
+            'horario_id' => $horario->id,
+            'tipo_evaluacion' => 'PARCIAL_1',
+            'observacion' => 'Cierre final.',
+        ])->assertRedirect();
+
+        $response = $this->actingAs($docente->user)->from(route('notas.index', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+            ->post(route('notas.store'), [
+                'horario_id' => $horario->id,
+                'tipo_evaluacion' => 'PARCIAL_1',
+                'fecha_evaluacion' => now()->toDateString(),
+                'notas' => [
+                    $postulanteId => 95,
+                ],
+                'observaciones' => [
+                    $postulanteId => 'Intento de cambio.',
+                ],
+            ]);
+
+        $response->assertRedirect(route('notas.index', [
+            'horario' => $horario->id,
+            'tipo' => 'PARCIAL_1',
+            'fecha' => now()->toDateString(),
+        ]));
+        $response->assertSessionHasErrors('notas');
+
+        $this->assertTrue(
+            \App\Models\Nota::query()
+                ->where('horario_id', $horario->id)
+                ->where('postulante_id', $postulanteId)
+                ->where('tipo_evaluacion', 'PARCIAL_1')
+                ->where('nota', 82)
+                ->where('observacion', 'Primera carga.')
+                ->exists()
+        );
     }
 
     public function test_docente_without_teacher_profile_sees_pending_profile_message(): void
@@ -1992,5 +2453,20 @@ class ExampleTest extends TestCase
         auth()->logout();
 
         return $user->fresh();
+    }
+
+    private function attendanceDateForDay(string $dia): string
+    {
+        $base = now()->startOfWeek();
+        $offsets = [
+            'LUNES' => 0,
+            'MARTES' => 1,
+            'MIERCOLES' => 2,
+            'JUEVES' => 3,
+            'VIERNES' => 4,
+            'SABADO' => 5,
+        ];
+
+        return $base->copy()->addDays($offsets[$dia] ?? 0)->toDateString();
     }
 }

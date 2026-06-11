@@ -9,6 +9,7 @@ use App\Support\AcademicGroupGenerationService;
 use App\Support\AcademicGroupProgrammingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
 
 class GrupoAcademicoController extends Controller
@@ -22,10 +23,14 @@ class GrupoAcademicoController extends Controller
                 ?->grupoAsignado()
                 ->with(['grupo.turno', 'grupo.horarios.materia', 'grupo.horarios.docente.user', 'grupo.horarios.aula'])
                 ->first();
+            $horarios = $this->horariosOrdenados($asignacion?->grupo?->horarios);
 
             return view('academico-docente-grupos.grupos', [
                 'mode' => 'postulante',
                 'asignacion' => $asignacion,
+                'grupo' => $asignacion?->grupo,
+                'horariosPorDia' => $horarios->groupBy('dia'),
+                'materias' => $this->materiasDesdeHorarios($horarios),
             ]);
         }
 
@@ -75,5 +80,37 @@ class GrupoAcademicoController extends Controller
                 $request->string('source')->value() === 'asignaciones' ? ['grupo' => $grupo->id] : []
             )
             ->with('academico_status', "Programacion automatica completada: {$result['bloques_programados']} bloques programados y {$result['bloques_pendientes']} pendientes.");
+    }
+
+    private function materiasDesdeHorarios(Collection $horarios): Collection
+    {
+        return $horarios
+            ->groupBy('materia_id')
+            ->map(fn (Collection $bloques) => [
+                'materia' => $bloques->first()?->materia,
+                'bloques' => $bloques,
+            ])
+            ->filter(fn (array $item) => $item['materia'])
+            ->values();
+    }
+
+    private function horariosOrdenados(?Collection $horarios): Collection
+    {
+        $ordenDias = [
+            'LUNES' => 1,
+            'MARTES' => 2,
+            'MIERCOLES' => 3,
+            'JUEVES' => 4,
+            'VIERNES' => 5,
+            'SABADO' => 6,
+        ];
+
+        return ($horarios ?? collect())
+            ->sortBy(fn ($horario) => sprintf(
+                '%02d-%s',
+                $ordenDias[$horario->dia] ?? 99,
+                $horario->hora_inicio
+            ))
+            ->values();
     }
 }

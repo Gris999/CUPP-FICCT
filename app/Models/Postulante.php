@@ -51,4 +51,14 @@ class Postulante extends Model
     {
         return $this->hasOne(GrupoPostulante::class)->latestOfMany();
     }
+
+    public function asistencias(): HasMany
+    {
+        return $this->hasMany(Asistencia::class);
+    }
+
+    public function notas(): HasMany
+    {
+        return $this->hasMany(Nota::class);
+    }
 }

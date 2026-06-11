@@ -1175,7 +1175,7 @@ Objetivo:
 Tareas:
 
 1. copiar plantilla del turno a `horarios`
-2. permitir asignar docente y aula por materia/bloque
+2. permitir asignar docente y aula por materia del grupo
 3. validar choque de aula
 4. validar choque de docente
 5. validar choque dentro del mismo grupo
@@ -1183,7 +1183,10 @@ Tareas:
 
 Estado implementado:
 
-- asignacion manual por bloque desde `Gestionar grupos`
+- asignacion manual por materia del grupo desde `Asignar docentes`
+- una asignacion de docente/aula para una materia se propaga a todos los bloques semanales de esa materia dentro del grupo
+- `Gestionar horarios` queda como pantalla de apoyo para consultas y ajustes puntuales por bloque
+- `Gestionar grupos` solo lista grupos, genera grupos y enlaza a asignacion/programacion
 - boton de programacion automatica por grupo
 - seleccion automatica de docente habilitado segun especialidad/materia
 - seleccion automatica de aula activa sin choque horario
@@ -1211,8 +1214,9 @@ Administrador y Coordinador Academico:
 Datos demo locales:
 
 - la base SQLite local tiene postulantes demo finalizados
-- se generaron grupos `M-001`, `T-001` y `N-001`
-- los grupos demo quedaron programados con docentes y aulas disponibles
+- la regla corregida de generacion crea grupos primero por cantidad total de inscritos/capacidad
+- con `12` postulantes finalizados y capacidad `70`, la base local quedo con un solo grupo `M-001`
+- la preferencia de turno solo decide el turno del grupo por mayoria, no crea grupos adicionales
 
 Postulante:
 
@@ -1231,7 +1235,20 @@ Docente:
 
 Objetivo:
 
-- no implementar evaluacion hasta cerrar grupo, horario, docentes y carga academica
+- no implementar evaluacion hasta cerrar consultas academicas de postulante/docente y tener carga academica clara
+
+Siguiente plan inmediato:
+
+1. Pulir `CU15` Consultar grupo y horario asignado.
+2. Verificar que el postulante vea grupo, turno, materias, docentes, aulas y horario semanal agrupado por dia.
+3. Mostrar estado pendiente si la inscripcion esta finalizada pero aun no tiene grupo.
+4. Mostrar estado pendiente si tiene grupo pero faltan docentes/aulas por completar.
+5. Pulir `CU16` Consultar carga academica.
+6. Verificar que el docente vea sus materias, grupos, aulas, horarios y estudiantes asignados.
+7. Mejorar la vista de carga academica para que sea clara por grupo y materia.
+8. Quitar o corregir etiquetas `Proximo` del menu cuando la funcionalidad ya este implementada.
+9. Ejecutar pruebas de `CU15-CU16`.
+10. Recien despues iniciar `CU17` Registrar asistencia.
 
 Casos posteriores:
 
@@ -1247,10 +1264,21 @@ Estos CU deben permanecer ocultos, bloqueados o como `Proximo` segun rol, fase y
 
 ### Orden inmediato aprobado para empezar
 
-Cuando se empiece implementacion, el primer tramo debe ser:
+Estado al cambiar de chat:
 
-1. migrations academicas
-2. modelos y relaciones
-3. seeders de gestion, materias, aulas, turnos y plantillas
-4. campo `turno_preferido` en inscripcion
-5. pruebas de migracion, seeders y compatibilidad con datos existentes
+1. `CU7` Configuracion academica esta implementado y compactado por secciones.
+2. `CU12` Gestionar docentes crea cuentas reales, entrega credenciales y permite reset de contrasena.
+3. `CU13` Gestionar grupos genera grupos por capacidad total y usa preferencia de turno solo como regla secundaria.
+4. `CU14` Asignar docentes asigna por materia del grupo y propaga a todos sus bloques.
+5. `Gestionar horarios` existe como pantalla de apoyo de `CU13-CU14` para consulta global y ajustes puntuales.
+6. La base demo local fue limpiada de grupos mal generados y quedo con `M-001` para los postulantes finalizados.
+7. La siguiente tarea recomendada es pulir `CU15` y `CU16`.
+
+Proximo arranque recomendado:
+
+1. revisar `/grupos`, `/horarios` y `/carga-academica` desde rol Postulante
+2. revisar `/carga-academica` desde rol Docente
+3. ajustar UI y datos faltantes de `CU15-CU16`
+4. actualizar menu si alguna opcion sigue marcada como `Proximo` indebidamente
+5. ejecutar `php artisan test`
+6. pasar luego a `CU17` Registrar asistencia

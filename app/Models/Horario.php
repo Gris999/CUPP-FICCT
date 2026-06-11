@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Horario extends Model
 {
@@ -36,5 +37,15 @@ class Horario extends Model
     public function aula(): BelongsTo
     {
         return $this->belongsTo(Aula::class);
+    }
+
+    public function asistencias(): HasMany
+    {
+        return $this->hasMany(Asistencia::class);
+    }
+
+    public function notas(): HasMany
+    {
+        return $this->hasMany(Nota::class);
     }
 }

@@ -45,6 +45,10 @@
     .teacher-group-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border-soft); border-radius: 18px; background: rgba(12, 15, 20, 0.82); }
     .teacher-group-head { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
     .teacher-schedule-row { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 12px; border-radius: 14px; background: rgba(255, 139, 31, 0.07); border: 1px solid rgba(255, 139, 31, 0.14); }
+    .teacher-students { display: grid; gap: 10px; }
+    .teacher-students h4 { margin: 0; font-size: 0.95rem; }
+    .teacher-student-list { display: flex; gap: 8px; flex-wrap: wrap; }
+    .teacher-student-pill { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 999px; background: rgba(255, 139, 31, 0.12); border: 1px solid rgba(255, 139, 31, 0.22); color: #ffcf8c; font-size: 0.85rem; }
     @media (max-width: 1000px) { .subject-grid, .teacher-load-summary, .teacher-group-grid { grid-template-columns: 1fr; } }
     @media (max-width: 700px) { .subject-card-head, .subject-block, .teacher-group-head, .teacher-schedule-row { display: grid; grid-template-columns: 1fr; } }
 </style>
@@ -90,6 +94,17 @@
                                             </div>
                                         </div>
                                     @endforeach
+                                </div>
+
+                                <div class="teacher-students">
+                                    <h4>Estudiantes asignados</h4>
+                                    <div class="teacher-student-list">
+                                        @forelse ($grupo?->postulantes ?? collect() as $asignacionGrupo)
+                                            <span class="teacher-student-pill">{{ $asignacionGrupo->postulante?->user?->nombre_completo ?: 'Postulante pendiente' }}</span>
+                                        @empty
+                                            <span class="subject-muted">Aun no hay estudiantes asignados a este grupo.</span>
+                                        @endforelse
+                                    </div>
                                 </div>
                             </article>
                         @endforeach

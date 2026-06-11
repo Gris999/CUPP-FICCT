@@ -6,6 +6,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -48,6 +49,16 @@ class User extends Authenticatable
     public function docente(): HasOne
     {
         return $this->hasOne(Docente::class);
+    }
+
+    public function asistenciasRegistradas(): HasMany
+    {
+        return $this->hasMany(Asistencia::class, 'registrado_por');
+    }
+
+    public function notasRegistradas(): HasMany
+    {
+        return $this->hasMany(Nota::class, 'registrado_por');
     }
 
     public function getNombreCompletoAttribute(): string
