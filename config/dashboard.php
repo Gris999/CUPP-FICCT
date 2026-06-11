@@ -30,12 +30,12 @@ return [
                 'label' => 'Gestion Academica, Docentes y Grupos',
                 'icon' => 'graduation',
                 'items' => [
-                    ['label' => 'Configuracion academica', 'enabled' => false],
-                    ['label' => 'Gestionar docentes', 'enabled' => false],
-                    ['label' => 'Gestionar grupos', 'enabled' => false],
-                    ['label' => 'Asignar docentes', 'enabled' => false],
-                    ['label' => 'Gestionar horarios', 'enabled' => false],
-                    ['label' => 'Consultar carga academica', 'enabled' => false],
+                    ['label' => 'Configuracion academica', 'route' => 'academico.configuracion', 'enabled' => true],
+                    ['label' => 'Gestionar docentes', 'route' => 'docentes.index', 'enabled' => true],
+                    ['label' => 'Gestionar grupos', 'route' => 'grupos.index', 'enabled' => true],
+                    ['label' => 'Asignar docentes', 'route' => 'asignaciones.index', 'enabled' => true],
+                    ['label' => 'Gestionar horarios', 'route' => 'horarios.gestion', 'enabled' => true],
+                    ['label' => 'Consultar carga academica', 'route' => 'carga-academica.index', 'enabled' => true],
                 ],
             ],
             [
@@ -88,12 +88,12 @@ return [
                 'label' => 'Gestion Academica, Docentes y Grupos',
                 'icon' => 'graduation',
                 'items' => [
-                    ['label' => 'Configuracion academica', 'enabled' => false],
-                    ['label' => 'Gestionar docentes', 'enabled' => false],
-                    ['label' => 'Gestionar grupos', 'enabled' => false],
-                    ['label' => 'Asignar docentes', 'enabled' => false],
-                    ['label' => 'Horarios', 'enabled' => false],
-                    ['label' => 'Carga academica', 'enabled' => false],
+                    ['label' => 'Configuracion academica', 'route' => 'academico.configuracion', 'enabled' => true],
+                    ['label' => 'Gestionar docentes', 'route' => 'docentes.index', 'enabled' => true],
+                    ['label' => 'Gestionar grupos', 'route' => 'grupos.index', 'enabled' => true],
+                    ['label' => 'Asignar docentes', 'route' => 'asignaciones.index', 'enabled' => true],
+                    ['label' => 'Horarios', 'route' => 'horarios.gestion', 'enabled' => true],
+                    ['label' => 'Carga academica', 'route' => 'carga-academica.index', 'enabled' => true],
                 ],
             ],
             [
@@ -149,6 +149,33 @@ return [
                 ],
             ],
         ],
+        'docente' => [
+            [
+                'key' => 'auth',
+                'label' => 'Autenticacion y Administracion',
+                'icon' => 'shield',
+                'items' => [
+                    ['label' => 'Gestionar perfil', 'route' => 'perfil.index', 'enabled' => true],
+                ],
+            ],
+            [
+                'key' => 'academico',
+                'label' => 'Gestion Academica, Docentes y Grupos',
+                'icon' => 'graduation',
+                'items' => [
+                    ['label' => 'Consultar carga academica', 'route' => 'carga-academica.index', 'enabled' => true],
+                ],
+            ],
+            [
+                'key' => 'evaluacion',
+                'label' => 'Evaluacion y Admision',
+                'icon' => 'clipboard',
+                'items' => [
+                    ['label' => 'Registrar asistencia', 'enabled' => false],
+                    ['label' => 'Registrar notas', 'enabled' => false],
+                ],
+            ],
+        ],
         'postulante' => [
             [
                 'key' => 'auth',
@@ -164,8 +191,19 @@ return [
                 'icon' => 'document',
                 'items' => [
                     ['label' => 'Mi inscripcion', 'route' => 'inscripcion.index', 'enabled' => true],
-                    ['label' => 'Pago de inscripcion', 'route' => 'pagos.index', 'enabled' => true, 'states' => ['DOCUMENTOS_APROBADOS']],
+                    ['label' => 'Mis documentos', 'route' => 'requisitos.index', 'enabled' => true, 'states' => ['INSCRIPCION_ENVIADA', 'DOCUMENTOS_APROBADOS', 'INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
+                    ['label' => 'Pago de inscripcion', 'route' => 'pagos.index', 'enabled' => true, 'states' => ['DOCUMENTOS_APROBADOS', 'INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
                     ['label' => 'Estado de inscripcion', 'route' => 'inscripcion.estado', 'enabled' => true],
+                ],
+            ],
+            [
+                'key' => 'academico',
+                'label' => 'Gestion Academica, Docentes y Grupos',
+                'icon' => 'graduation',
+                'items' => [
+                    ['label' => 'Mi grupo', 'route' => 'grupos.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
+                    ['label' => 'Mi horario', 'route' => 'horarios.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
+                    ['label' => 'Mis materias', 'route' => 'carga-academica.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
                 ],
             ],
         ],

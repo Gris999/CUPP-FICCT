@@ -677,6 +677,14 @@ Una vez fijado este estandar, el orden recomendado es:
 - acordeon por paquetes
 - migracion de `perfil` y `usuarios y roles` a la base compartida
 - registro publico de postulante enlazado con `users` y `postulantes`
+- base academica inicial con gestiones, materias, aulas, turnos y plantillas horarias
+- `CU7` configuracion academica con vista real y edicion de gestion activa, materias, aulas, turnos y plantillas
+- `CU12` gestion de docentes con creacion de cuenta real, ficha academica, entrega de credenciales iniciales y reset de contrasena
+- `CU13` generacion automatica inicial de grupos academicos segun capacidad maxima y postulantes finalizados
+- asignacion inicial de postulantes a grupos respetando turno preferido cuando hay cupo
+- `CU14` modulo dedicado de asignacion manual y programacion automatica asistida de docentes/aulas por grupo con validacion de choques
+- `CU15` consulta del postulante para grupo, horario y materias desde la asignacion real
+- `CU16` consulta inicial de carga academica para docente con grupos, materias, aulas, horarios y estudiantes asignados
 
 ### Componentes base ya definidos
 
@@ -702,3 +710,547 @@ Una vez fijado este estandar, el orden recomendado es:
 La siguiente tarea funcional recomendada es:
 
 `Seguir implementando los siguientes casos de uso autenticados usando esta base compartida, sin crear nuevas vistas aisladas fuera del dashboard comun.`
+
+## Plan completo para paquete academico posterior a inscripcion
+
+Esta seccion fija el plan de trabajo posterior a `CU11` para no mezclar responsabilidades entre casos de uso.
+
+La regla general se mantiene:
+
+`visibilidad final = paquete + item + rol + fase del proceso + backend disponible`
+
+Por lo tanto, cada pantalla nueva debe entrar al paquete que le corresponde, respetando rol y fase. En el caso del postulante, ademas del rol `Postulante`, se debe considerar `estado_postulacion`.
+
+### Punto de partida funcional
+
+El flujo de inscripcion termina cuando se cumple:
+
+- documentos aprobados
+- pago confirmado
+- `estado_pago = APROBADO`
+- `estado_postulacion = INSCRIPCION_FINALIZADA`
+
+Desde ese punto comienza el paquete:
+
+- `Gestion Academica, Docentes y Grupos`
+
+No se debe abrir evaluacion, notas, resultados o admision por cupos antes de que exista grupo y programacion academica.
+
+### Decision funcional sobre grupos CUP
+
+Un grupo CUP representa una seccion completa, no una materia individual.
+
+Ejemplo:
+
+- Grupo `A`
+- Turno `MANANA`
+- Capacidad maxima `70`
+- Postulantes asignados
+- Materias del CUP dentro del grupo:
+  - Matematica
+  - Fisica
+  - Ingles
+  - Computacion
+
+Cada materia dentro del grupo debe tener:
+
+- docente
+- aula
+- dia
+- hora de inicio
+- hora de fin
+
+El postulante pertenece a un solo grupo CUP. Al pertenecer a un solo grupo, su horario se deriva de la programacion del grupo.
+
+### Decision funcional sobre preferencia de turno
+
+La preferencia de turno se pedira en la inscripcion inicial (`CU8`).
+
+Motivo:
+
+- forma parte de la solicitud del postulante
+- queda registrada antes del pago
+- el sistema la usa cuando el postulante llega a `INSCRIPCION_FINALIZADA`
+- evita pedir datos adicionales despues de confirmar el pago
+
+La preferencia no garantiza asignacion.
+
+Regla:
+
+- si hay cupo en el turno preferido, se asigna ahi
+- si no hay cupo en el turno preferido, se asigna a otro turno disponible
+- si no hay grupos con cupo, queda pendiente de asignacion
+
+El dato debe guardarse en `inscripciones`, no en `postulantes`, porque corresponde a ese proceso de inscripcion.
+
+Campo recomendado:
+
+- `turno_preferido`
+
+Valores sugeridos:
+
+- `MANANA`
+- `TARDE`
+- `NOCHE`
+
+### Reglas de horarios de la facultad
+
+La facultad trabaja con bloques horarios institucionales.
+
+Lunes, miercoles y viernes:
+
+- inicio general: `07:00`
+- duracion por clase: `1h30`
+- ultima clase termina: `21:15`
+
+Martes y jueves:
+
+- inicio general: `07:00`
+- duracion por clase: `2h15`
+- ultima clase termina: `22:45`
+
+Esto no significa que todos los grupos deban empezar a las `07:00` ni terminar en el ultimo bloque. Significa que las plantillas y horarios deben respetar esos rangos y duraciones.
+
+### Reglas de aulas
+
+Las aulas base de la facultad son:
+
+- primer piso: aulas `11` a `17`
+- segundo piso: aulas `21` a `27`
+- tercer piso: aulas `31` a `37`
+- cuarto piso: aulas `41` a `47`
+
+Cada aula debe manejar:
+
+- codigo
+- piso
+- capacidad
+- estado activo/inactivo
+
+### Casos de uso involucrados
+
+#### `CU7` Gestionar configuracion academica
+
+Este CU debe preparar la base academica:
+
+- gestion academica activa
+- capacidad maxima por grupo
+- materias CUP
+- aulas
+- turnos
+- plantillas horarias por turno
+- parametros generales del curso preuniversitario
+
+Materias base:
+
+- Matematica
+- Fisica
+- Ingles
+- Computacion
+
+Turnos base:
+
+- `MANANA`
+- `TARDE`
+- `NOCHE`
+
+#### `CU12` Gestionar docentes
+
+Este CU debe permitir:
+
+- registrar docentes creando tambien su cuenta de acceso con rol `Docente`
+- actualizar datos personales de acceso y ficha academica del docente
+- activar o inactivar docentes
+- entregar credenciales iniciales al administrador/coordinador despues de crear la cuenta
+- resetear la contrasena de un docente y mostrar la nueva credencial temporal
+- registrar especialidad u observaciones academicas
+
+Regla de diseno:
+
+- este debe ser el unico modulo donde se crean cuentas docentes manualmente
+- la tabla debe mostrar datos de acceso, ficha academica, estado y acciones operativas
+- las credenciales solo se muestran inmediatamente despues de crear o resetear, no se almacenan en texto plano
+
+Opcional posterior:
+
+- asociar docentes con materias que pueden dictar
+
+#### `CU13` Gestionar grupos academicos
+
+Este CU debe permitir generar y administrar grupos del CUP.
+
+Regla de calculo:
+
+`grupos_necesarios = ceil(postulantes_inscripcion_finalizada_sin_grupo / capacidad_maxima_grupo)`
+
+Ejemplos:
+
+- `70` postulantes con capacidad `70` generan `1` grupo
+- `71` postulantes con capacidad `70` generan `2` grupos
+- `700` postulantes con capacidad `70` generan `10` grupos
+- `701` postulantes con capacidad `70` generan `11` grupos
+
+La generacion debe considerar:
+
+- gestion academica activa
+- capacidad maxima configurada
+- postulantes con `estado_postulacion = INSCRIPCION_FINALIZADA`
+- postulantes que aun no tienen grupo
+- preferencia de turno registrada en la inscripcion
+
+Regla de prioridad:
+
+- primera regla: calcular la cantidad de grupos solo con `ceil(total_postulantes_inscripcion_finalizada_sin_grupo / capacidad_maxima_grupo)`
+- segunda regla: definir el turno de cada grupo segun la mayoria de preferencias de los postulantes que deben ser asignados
+- la preferencia de turno no debe crear grupos adicionales por si sola
+
+Ejemplo:
+
+- si existen `13` postulantes y la capacidad es `70`, se crea `1` grupo aunque haya postulantes que prefieran manana, tarde y noche
+- ese unico grupo toma el turno con mayor porcentaje de preferencia
+- si hay empate, se usa el orden configurado de turnos como desempate
+
+#### `CU14` Asignar docentes a materias y grupos
+
+Este CU debe completar la programacion academica del grupo.
+
+Cada programacion debe vincular:
+
+- grupo
+- materia
+- docente
+- aula
+- dia
+- hora inicio
+- hora fin
+
+Validaciones obligatorias:
+
+- un aula no puede estar asignada a dos grupos en el mismo dia y bloque horario
+- un docente no puede estar asignado a dos clases en el mismo dia y bloque horario
+- un grupo no puede tener dos materias en el mismo dia y bloque horario
+- el postulante no debe tener choque de materias, lo cual se evita si pertenece a un solo grupo con programacion valida
+
+Diseno de pantalla:
+
+- `Gestionar grupos` solo debe listar grupos, generar grupos y dar acceso a acciones generales
+- la edicion detallada de docentes/aulas debe vivir en `Asignar docentes`
+- `Asignar docentes` debe permitir seleccionar grupo, filtrar materias pendientes/completas, asignar docente y aula por materia del grupo, y ejecutar programacion automatica
+- cuando una materia tiene varios bloques en la semana dentro del mismo grupo, una sola asignacion de docente/aula debe aplicarse a todos esos bloques
+- al guardar desde `Asignar docentes`, el sistema debe volver a la misma pantalla y conservar el grupo seleccionado
+- `Gestionar horarios` no es un CU nuevo; funciona como pantalla administrativa de apoyo para `CU13-CU14`
+- `Gestionar horarios` debe permitir consultar la programacion por grupo, docente, aula o estado y realizar ajustes puntuales por bloque manteniendo las mismas validaciones de choque
+
+#### `CU15` Consultar grupo y horario asignado
+
+Este CU corresponde al postulante.
+
+Disponible desde:
+
+- `INSCRIPCION_FINALIZADA`
+
+Comportamiento:
+
+- si el postulante ya tiene grupo, muestra grupo, turno, materias, docentes, aulas y horario semanal
+- si el postulante no tiene grupo, muestra estado pendiente de asignacion
+
+#### `CU16` Consultar carga academica
+
+Este CU corresponde al docente.
+
+Debe permitir al docente visualizar:
+
+- materias asignadas
+- grupos asignados
+- aulas
+- horarios
+- estudiantes de sus grupos
+
+Depende de que `CU14` tenga programacion real.
+
+### Plan de base de datos
+
+La base ya tiene tablas academicas creadas, pero varias estan como esqueleto con `id` y timestamps. La implementacion debe ampliarlas con migrations nuevas, no crear tablas paralelas con otros nombres para el mismo concepto.
+
+#### Tablas existentes a ampliar
+
+`gestiones_academicas`
+
+- `nombre`
+- `codigo`
+- `fecha_inicio`
+- `fecha_fin`
+- `capacidad_maxima_grupo`
+- `estado`
+- `activa`
+
+`materias`
+
+- `codigo`
+- `nombre`
+- `descripcion`
+- `orden`
+- `activa`
+
+`aulas`
+
+- `codigo`
+- `piso`
+- `capacidad`
+- `activa`
+
+`docentes`
+
+- `user_id`
+- `codigo_docente`
+- `especialidad`
+- `estado`
+- `observaciones`
+
+`grupos`
+
+- `gestion_academica_id`
+- `turno_id`
+- `codigo`
+- `nombre`
+- `capacidad_maxima`
+- `cantidad_postulantes`
+- `estado`
+
+`grupo_postulantes`
+
+- `grupo_id`
+- `postulante_id`
+- `fecha_asignacion`
+- `estado`
+
+`horarios`
+
+- `grupo_id`
+- `materia_id`
+- `docente_id`
+- `aula_id`
+- `dia`
+- `hora_inicio`
+- `hora_fin`
+- `estado`
+
+`inscripciones`
+
+- `turno_preferido`
+
+#### Tablas nuevas recomendadas
+
+`turnos`
+
+- `codigo`
+- `nombre`
+- `hora_inicio`
+- `hora_fin`
+- `activo`
+- `orden`
+
+`plantilla_horarios`
+
+- `turno_id`
+- `materia_id`
+- `dia`
+- `hora_inicio`
+- `hora_fin`
+- `orden`
+
+#### Tabla opcional posterior
+
+`docente_materias`
+
+- `docente_id`
+- `materia_id`
+
+Esta tabla servira si se quiere validar que un docente solo pueda ser asignado a materias que esta habilitado para dictar.
+
+### Plan de poblado inicial de base de datos
+
+Se deben crear seeders para dejar la base academica utilizable.
+
+`GestionAcademicaSeeder`
+
+- gestion `CUP I-2026`
+- capacidad maxima por grupo `70`
+- activa `true`
+
+`MateriasSeeder`
+
+- `MAT` Matematica
+- `FIS` Fisica
+- `ING` Ingles
+- `COM` Computacion
+
+`AulasSeeder`
+
+- aulas `11` a `17`, piso `1`
+- aulas `21` a `27`, piso `2`
+- aulas `31` a `37`, piso `3`
+- aulas `41` a `47`, piso `4`
+
+`TurnosSeeder`
+
+- `MANANA`
+- `TARDE`
+- `NOCHE`
+
+`PlantillaHorariosSeeder`
+
+Plantilla inicial para `MANANA`:
+
+- lunes, miercoles y viernes:
+  - Matematica `07:00-08:30`
+  - Fisica `08:30-10:00`
+- martes y jueves:
+  - Ingles `07:00-09:15`
+  - Computacion `09:15-11:30`
+
+Las plantillas de `TARDE` y `NOCHE` deben respetar las mismas reglas de duracion por dia, pero con bloques ubicados dentro de sus rangos correspondientes.
+
+`DocentesSeeder`
+
+Opcional para pruebas:
+
+- crear docentes de prueba asociados a usuarios con rol `Docente`
+
+### Plan de implementacion por entregas
+
+#### Entrega 1. Base academica y seeders
+
+Objetivo:
+
+- dejar lista la base minima para `CU7`, `CU12`, `CU13`, `CU14`, `CU15` y `CU16`
+
+Tareas:
+
+1. crear migrations de ampliacion academica
+2. crear `turnos`
+3. crear `plantilla_horarios`
+4. agregar `turno_preferido` a `inscripciones`
+5. actualizar modelos y relaciones
+6. crear seeders de gestion, materias, aulas, turnos y plantillas
+7. validar migracion y poblado inicial con pruebas
+
+#### Entrega 2. Preferencia de turno en `CU8`
+
+Objetivo:
+
+- pedir turno preferido en la inscripcion inicial
+
+Tareas:
+
+1. agregar campo en formulario de inscripcion
+2. validar contra turnos activos
+3. guardar en `inscripciones.turno_preferido`
+4. mostrar la preferencia en estado de inscripcion
+5. mantener compatibilidad con registros existentes dejando el campo nullable
+
+#### Entrega 3. Generacion automatica de grupos en `CU13`
+
+Objetivo:
+
+- generar grupos segun postulantes inscritos y capacidad maxima
+
+Tareas:
+
+1. crear servicio de generacion de grupos
+2. contar postulantes `INSCRIPCION_FINALIZADA` sin grupo
+3. calcular grupos con `ceil(total / capacidad)`
+4. crear grupos por gestion y turno
+5. asignar postulantes intentando respetar `turno_preferido`
+6. si no hay cupo en el turno preferido, asignar a otro turno disponible
+7. actualizar `estado_grupo`
+8. agregar pruebas con `70`, `71`, `700`, `701`
+
+#### Entrega 4. Programacion academica en `CU14`
+
+Objetivo:
+
+- completar horarios, aulas y docentes por grupo
+
+Tareas:
+
+1. copiar plantilla del turno a `horarios`
+2. permitir asignar docente y aula por materia/bloque
+3. validar choque de aula
+4. validar choque de docente
+5. validar choque dentro del mismo grupo
+6. dejar estados claros para programacion pendiente/completa
+
+Estado implementado:
+
+- asignacion manual por bloque desde `Gestionar grupos`
+- boton de programacion automatica por grupo
+- seleccion automatica de docente habilitado segun especialidad/materia
+- seleccion automatica de aula activa sin choque horario
+- estado de grupo `PROGRAMADO` cuando todos los bloques tienen docente y aula
+- estado de grupo `PENDIENTE_PROGRAMACION` cuando falta completar algun bloque
+
+#### Entrega 5. Vistas por rol y fase
+
+Objetivo:
+
+- conectar cada CU a su paquete y rol correspondiente
+
+Administrador y Coordinador Academico:
+
+- `CU7` Configuracion academica
+- implementado inicialmente en `/academico/configuracion`
+- permite crear y editar materias
+- permite crear y editar aulas
+- permite crear y editar turnos
+- permite ajustar bloques de plantillas horarias
+- `CU12` Gestionar docentes
+- `CU13` Gestionar grupos academicos
+- `CU14` Asignar docentes a materias y grupos
+
+Datos demo locales:
+
+- la base SQLite local tiene postulantes demo finalizados
+- se generaron grupos `M-001`, `T-001` y `N-001`
+- los grupos demo quedaron programados con docentes y aulas disponibles
+
+Postulante:
+
+- `CU15` Consultar grupo y horario asignado
+- visible desde `INSCRIPCION_FINALIZADA`
+- si no tiene grupo, mostrar pendiente de asignacion
+
+Docente:
+
+- `CU16` Consultar carga academica
+- implementado inicialmente en `/carga-academica`
+- muestra estado pendiente si el usuario docente aun no tiene ficha docente
+- muestra estado pendiente si tiene ficha, pero aun no tiene horarios asignados
+
+#### Entrega 6. Preparacion para evaluacion
+
+Objetivo:
+
+- no implementar evaluacion hasta cerrar grupo, horario, docentes y carga academica
+
+Casos posteriores:
+
+- `CU17` Registrar asistencia
+- `CU18` Registrar evaluaciones y notas
+- `CU19` Cerrar registro de notas
+- `CU20` Calcular resultados academicos
+- `CU21` Gestionar admision por cupos
+- `CU22` Publicar resultados
+- `CU23` Consultar resultado final
+
+Estos CU deben permanecer ocultos, bloqueados o como `Proximo` segun rol, fase y backend disponible.
+
+### Orden inmediato aprobado para empezar
+
+Cuando se empiece implementacion, el primer tramo debe ser:
+
+1. migrations academicas
+2. modelos y relaciones
+3. seeders de gestion, materias, aulas, turnos y plantillas
+4. campo `turno_preferido` en inscripcion
+5. pruebas de migracion, seeders y compatibilidad con datos existentes

@@ -49,7 +49,7 @@
     }
 
     .review-filter-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: 1fr;
         align-items: start;
         gap: 16px;
     }
@@ -61,9 +61,9 @@
     }
 
     .review-filter-actions {
-        display: flex;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
-        flex-wrap: wrap;
         margin-top: 18px;
     }
 
@@ -306,12 +306,6 @@
         margin-top: 18px;
     }
 
-    @media (max-width: 1400px) {
-        .review-filter-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-
     @media (max-width: 1220px) {
         .review-grid,
         .review-summary-grid,
@@ -323,6 +317,7 @@
 
     @media (max-width: 760px) {
         .review-filter-grid,
+        .review-filter-actions,
         .review-list-item {
             grid-template-columns: 1fr;
         }
@@ -339,11 +334,11 @@
 @section('content')
     @php
         $estadoLabel = fn (?string $estado) => [
+            'BORRADOR' => 'Pendiente',
             'ENVIADO' => 'En revision',
             'OBSERVADO' => 'Observado',
             'VALIDADO' => 'Aprobado',
             'RECHAZADO' => 'Rechazado',
-            'BORRADOR' => 'Borrador',
         ][$estado ?? ''] ?? ($estado ?: 'Sin estado');
 
         $chipClass = fn (?string $estado) => match ($estado) {
@@ -371,12 +366,14 @@
                 return 'Sin registrar';
             }
 
-            if ($pago->numero_transaccion) {
-                return $pago->numero_transaccion;
+            if ($pago->metodo_pago === 'STRIPE') {
+                return $pago->estado === 'VALIDADO'
+                    ? 'Cobro confirmado por Stripe'
+                    : 'Pago en linea registrado';
             }
 
-            if ($pago->metodo_pago === 'STRIPE' && $pago->referencia_externa) {
-                return 'Sesion de pago registrada';
+            if ($pago->numero_transaccion) {
+                return $pago->numero_transaccion;
             }
 
             return $pago->referencia_externa ?: 'Sin registrar';
@@ -405,7 +402,7 @@
     <section class="review-grid">
         <article class="review-card">
             <h2>Pagos para revisar</h2>
-            <p>Busca pagos enviados, observados o ya cerrados y abre su detalle para revisar el comprobante o confirmar la decision final.</p>
+            <p>Busca pagos registrados y abre el detalle para revisar el comprobante o confirmar el resultado final de la etapa.</p>
 
             <form id="review-payment-filters" method="GET" action="{{ route('pagos.verificacion') }}" class="review-filter-grid">
                 <div class="review-filter-field">
@@ -610,8 +607,20 @@
                     </div>
                 @else
                     <div class="review-empty" style="margin-top: 24px;">
-                        <h2>Pago en linea registrado</h2>
-                        <p>Este pago ya fue iniciado desde la pasarela de Stripe. El sistema verifica la respuesta automaticamente y por eso no necesitas aprobarlo manualmente desde este panel.</p>
+                        <h2>Pago en linea</h2>
+                        <p>
+                            @if ($pagoSeleccionado->estado === 'VALIDADO')
+                                El cobro ya fue confirmado automaticamente por Stripe. Esta etapa ya no requiere una revision manual.
+                            @elseif ($pagoSeleccionado->estado === 'BORRADOR')
+                                El postulante ya registro el intento de pago. El sistema aun esta esperando la confirmacion final del cobro.
+                            @elseif ($pagoSeleccionado->estado === 'OBSERVADO')
+                                El intento de pago tuvo observaciones y el postulante debe volver a intentarlo.
+                            @elseif ($pagoSeleccionado->estado === 'RECHAZADO')
+                                El intento de pago no fue aceptado y quedo cerrado para esta revision.
+                            @else
+                                Este pago en linea se actualiza automaticamente cuando la pasarela confirme el resultado final.
+                            @endif
+                        </p>
                     </div>
                 @endif
             </article>

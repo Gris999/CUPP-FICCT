@@ -14,6 +14,7 @@ class PostulanteStateManager
             'inscripcion',
             'documentos.requisito',
             'pagoActual',
+            'grupoAsignado',
         ]);
 
         $inscripcion = $postulante->inscripcion;
@@ -85,6 +86,14 @@ class PostulanteStateManager
 
         if ($estadoPostulacion === 'DOCUMENTOS_APROBADOS') {
             $estadoPago = self::resolvePaymentState($postulante->pagoActual);
+
+            if ($estadoPago === 'APROBADO') {
+                $estadoPostulacion = 'INSCRIPCION_FINALIZADA';
+            }
+
+            if ($estadoPago === 'APROBADO' && $postulante->grupoAsignado) {
+                $estadoPostulacion = 'GRUPO_ASIGNADO';
+            }
         }
 
         $postulante->update([
@@ -99,6 +108,14 @@ class PostulanteStateManager
     {
         if (! $pago) {
             return 'PENDIENTE';
+        }
+
+        if (
+            $pago->metodo_pago === 'STRIPE'
+            && $pago->estado === 'BORRADOR'
+            && filled($pago->stripe_checkout_session_id)
+        ) {
+            return 'EN_REVISION';
         }
 
         return match ($pago->estado) {

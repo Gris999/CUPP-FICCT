@@ -223,6 +223,12 @@
         color: var(--text-main);
     }
 
+    .pay-proof-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
     .pay-bank-meta {
         display: grid;
         gap: 10px;
@@ -360,10 +366,18 @@
 
 @section('content')
     @php
-        $bannerClass = $paymentEnabled ? 'ready' : ($postulante->estado_postulacion === 'DOCUMENTOS_APROBADOS' ? 'waiting' : 'locked');
+        $paymentApproved = $postulante->estado_pago === 'APROBADO';
+        $paymentInReview = $postulante->estado_pago === 'EN_REVISION';
+        $pendingStripeAttempt = $pago?->metodo_pago === 'STRIPE' && $pago?->estado === 'BORRADOR' && filled($pago?->stripe_checkout_session_id);
+        $latestStripeAttempt = $pago?->metodo_pago === 'STRIPE' && filled($pago?->stripe_checkout_session_id);
+        $canRefreshStripe = $pendingStripeAttempt && ! $paymentApproved;
+        $stripeLocked = ! $paymentEnabled || ! $canCreateStripe || $paymentApproved || ($paymentInReview && ! $canRefreshStripe);
+        $manualLocked = ! $paymentEnabled || ! $canEditPayment || $paymentApproved || $paymentInReview || $pendingStripeAttempt;
+        $bannerClass = $paymentApproved
+            ? 'ready'
+            : ($paymentInReview ? 'waiting' : ($paymentEnabled ? 'ready' : ($postulante->estado_postulacion === 'DOCUMENTOS_APROBADOS' ? 'waiting' : 'locked')));
         $stripeCurrency = strtoupper((string) config('services.stripe.currency', 'BOB'));
         $stripeAmount = number_format(((int) config('services.stripe.amount', 70000)) / 100, 2);
-        $latestStripeAttempt = $pago?->metodo_pago === 'STRIPE' && filled($pago?->stripe_checkout_session_id);
         $paymentCurrentState = match ($postulante->estado_pago) {
             'APROBADO' => 'APROBADO',
             'OBSERVADO' => 'OBSERVADO',
@@ -377,7 +391,9 @@
     <section class="pay-page">
         <article class="pay-banner {{ $bannerClass }}">
             <div class="pay-banner-icon">
-                @if ($paymentEnabled)
+                @if ($paymentApproved)
+                    &#10003;
+                @elseif ($paymentEnabled)
                     &#10003;
                 @elseif ($postulante->estado_postulacion === 'DOCUMENTOS_APROBADOS')
                     $
@@ -387,7 +403,11 @@
             </div>
             <div>
                 <h2>
-                    @if ($paymentEnabled)
+                    @if ($paymentApproved)
+                        Pago confirmado
+                    @elseif ($paymentInReview)
+                        Pago en verificacion
+                    @elseif ($paymentEnabled)
                         Documentos aprobados
                     @elseif ($postulante->estado_postulacion === 'DOCUMENTOS_APROBADOS')
                         Pago habilitado
@@ -396,7 +416,11 @@
                     @endif
                 </h2>
                 <p>
-                    @if ($paymentEnabled)
+                    @if ($paymentApproved)
+                        Tu pago ya fue validado correctamente. Esta etapa ya quedo cerrada y el sistema continuara con el siguiente paso del proceso.
+                    @elseif ($paymentInReview)
+                        Ya registraste un pago en esta etapa. El sistema esta terminando de confirmar el resultado final antes de habilitar el siguiente paso.
+                    @elseif ($paymentEnabled)
                         Tus documentos ya fueron aprobados y ahora puedes elegir entre Stripe o pago en caja.
                     @elseif ($postulante->estado_postulacion === 'DOCUMENTOS_APROBADOS')
                         La etapa de pago ya esta disponible, pero aun falta registrar o confirmar el cobro.
@@ -439,28 +463,32 @@
                     </div>
                 </div>
 
-                <form method="POST" action="{{ route('pagos.stripe.checkout') }}">
-                    @csrf
-                    <button class="pay-button" type="submit" @disabled(! $paymentEnabled)>Pagar con Stripe</button>
-                </form>
-
-                <div class="pay-stripe-note">
-                    <span>&#128274;</span>
-                    <span>Pago 100% seguro procesado por Stripe.</span>
-                </div>
-
-                @if ($latestStripeAttempt)
+                @if ($paymentApproved && $pago?->metodo_pago === 'STRIPE')
                     <div class="pay-proof-note">
-                        <strong>Intento registrado</strong>
-                        <span>Sesion: {{ $pago->stripe_checkout_session_id }}</span>
-                        <span>
-                            @if (filled($pago->stripe_payment_intent_id))
-                                Payment intent: {{ $pago->stripe_payment_intent_id }}
-                            @else
-                                El pago aun no fue confirmado por el webhook.
-                            @endif
-                        </span>
+                        <strong>Pago confirmado por Stripe</strong>
+                        <span>La sesion ya fue validada dentro del sistema. No necesitas volver a pagar ni reenviar nada en esta etapa.</span>
                     </div>
+                @else
+                    @if ($canRefreshStripe)
+                        <div class="pay-proof-note">
+                            <strong>Intento registrado</strong>
+                            <span>Si ya terminaste el cobro en Stripe, actualiza el estado para que el sistema cierre esta etapa.</span>
+                        </div>
+
+                        <div class="pay-proof-actions">
+                            <a class="pay-button" href="{{ route('pagos.stripe.success', ['session_id' => $pago->stripe_checkout_session_id]) }}">Actualizar estado del pago</a>
+                        </div>
+                    @else
+                        <form method="POST" action="{{ route('pagos.stripe.checkout') }}">
+                            @csrf
+                            <button class="pay-button" type="submit" @disabled($stripeLocked)>Pagar con Stripe</button>
+                        </form>
+
+                        <div class="pay-stripe-note">
+                            <span>&#128274;</span>
+                            <span>Pago 100% seguro procesado por Stripe.</span>
+                        </div>
+                    @endif
                 @endif
             </article>
 
@@ -486,36 +514,48 @@
                     <span><strong>Referencia sugerida:</strong> {{ $manualPayment['reference_label'] }}: {{ $inscripcion?->codigo_inscripcion ?: $postulante->codigo_postulante }}</span>
                 </div>
 
-                <form class="pay-mini-form" method="POST" action="{{ route('pagos.manual.store') }}" enctype="multipart/form-data">
-                    @csrf
+                @if ($paymentApproved)
+                    <div class="pay-proof-note">
+                        <strong>Etapa cerrada</strong>
+                        <span>El pago ya fue aprobado. No corresponde cargar un comprobante manual ni registrar otro metodo en esta misma inscripcion.</span>
+                    </div>
+                @elseif ($pendingStripeAttempt)
+                    <div class="pay-proof-note">
+                        <strong>Pago en linea en proceso</strong>
+                        <span>Ya existe un intento de pago con Stripe. Primero debe confirmarse o resolverse ese intento antes de cambiar al pago en caja.</span>
+                    </div>
+                @else
+                    <form class="pay-mini-form" method="POST" action="{{ route('pagos.manual.store') }}" enctype="multipart/form-data">
+                        @csrf
 
-                    <div class="pay-mini-grid">
+                        <div class="pay-mini-grid">
+                            <div>
+                                <label for="fecha_pago">Fecha del pago</label>
+                                <input class="pay-input" id="fecha_pago" name="fecha_pago" type="date" value="{{ old('fecha_pago', optional($pago?->fecha_pago)->format('Y-m-d')) }}" @disabled($manualLocked)>
+                            </div>
+                            <div>
+                                <label for="numero_transaccion">Numero de transaccion o referencia</label>
+                                <input class="pay-input" id="numero_transaccion" name="numero_transaccion" type="text" value="{{ old('numero_transaccion', $pago?->numero_transaccion) }}" placeholder="Ej: DEP-123456" @disabled($manualLocked)>
+                            </div>
+                        </div>
+
                         <div>
-                            <label for="fecha_pago">Fecha del pago</label>
-                            <input class="pay-input" id="fecha_pago" name="fecha_pago" type="date" value="{{ old('fecha_pago', optional($pago?->fecha_pago)->format('Y-m-d')) }}" @disabled(! $paymentEnabled || ! $canEditPayment)>
+                            <label for="observacion_postulante">Detalle adicional</label>
+                            <textarea class="pay-textarea" id="observacion_postulante" name="observacion_postulante" placeholder="Asegurate de que el comprobante sea legible." @disabled($manualLocked)>{{ old('observacion_postulante', $pago?->observacion_postulante) }}</textarea>
                         </div>
-                        <div>
-                            <label for="numero_transaccion">Numero de transaccion o referencia</label>
-                            <input class="pay-input" id="numero_transaccion" name="numero_transaccion" type="text" value="{{ old('numero_transaccion', $pago?->numero_transaccion) }}" placeholder="Ej: DEP-123456" @disabled(! $paymentEnabled || ! $canEditPayment)>
+
+                        <div class="pay-manual-drop">
+                            <div class="pay-upload-icon">&#8682;</div>
+                            <strong>Arrastra tu comprobante o haz clic para subirlo</strong>
+                            <span class="pay-soft">PDF, JPG o PNG. Tamano maximo: 10 MB.</span>
+                            <div class="pay-upload-wrap">
+                                <input id="archivo_comprobante" name="archivo_comprobante" type="file" accept=".pdf,.jpg,.jpeg,.png" @disabled($manualLocked)>
+                            </div>
                         </div>
-                    </div>
 
-                    <div>
-                        <label for="observacion_postulante">Detalle adicional</label>
-                        <textarea class="pay-textarea" id="observacion_postulante" name="observacion_postulante" placeholder="Asegurate de que el comprobante sea legible." @disabled(! $paymentEnabled || ! $canEditPayment)>{{ old('observacion_postulante', $pago?->observacion_postulante) }}</textarea>
-                    </div>
-
-                    <div class="pay-manual-drop">
-                        <div class="pay-upload-icon">&#8682;</div>
-                        <strong>Arrastra tu comprobante o haz clic para subirlo</strong>
-                        <span class="pay-soft">PDF, JPG o PNG. Tamano maximo: 10 MB.</span>
-                        <div class="pay-upload-wrap">
-                            <input id="archivo_comprobante" name="archivo_comprobante" type="file" accept=".pdf,.jpg,.jpeg,.png" @disabled(! $paymentEnabled || ! $canEditPayment)>
-                        </div>
-                    </div>
-
-                    <button class="pay-button" type="submit" @disabled(! $paymentEnabled || ! $canEditPayment)>Enviar comprobante</button>
-                </form>
+                        <button class="pay-button" type="submit" @disabled($manualLocked)>Enviar comprobante</button>
+                    </form>
+                @endif
             </article>
         </section>
 
@@ -548,7 +588,7 @@
                         @elseif ($postulante->estado_pago === 'RECHAZADO')
                             El comprobante fue rechazado y no podra continuar sin una nueva regularizacion.
                         @elseif ($postulante->estado_pago === 'EN_REVISION')
-                            Una vez confirmado tu pago, podras continuar con las siguientes etapas del proceso.
+                            En cuanto Stripe o el personal autorizado confirmen el pago, la etapa se cerrara automaticamente.
                         @else
                             Cuando el pago quede confirmado, el estado cambiara automaticamente dentro del sistema.
                         @endif
