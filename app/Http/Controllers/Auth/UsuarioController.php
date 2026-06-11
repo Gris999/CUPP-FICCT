@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Rol;
 use App\Models\User;
 use App\Support\PasswordRules;
+use App\Support\BitacoraService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -74,7 +75,7 @@ class UsuarioController extends Controller
 
         $validated = $request->validate($this->rules(), $this->messages());
 
-        User::create([
+        $usuario = User::create([
             'name' => $validated['name'],
             'apellidos' => $validated['apellidos'],
             'email' => $validated['email'],
@@ -85,6 +86,8 @@ class UsuarioController extends Controller
             'activo' => (bool) ($validated['activo'] ?? true),
             'password' => Hash::make($validated['password']),
         ]);
+
+        app(BitacoraService::class)->log($request->user(), 'CREAR_USUARIO', 'Autenticacion y Administracion', "Creo usuario {$usuario->email}.", User::class, $usuario->id, [], $request);
 
         return redirect()
             ->route('usuarios.index')
@@ -133,6 +136,8 @@ class UsuarioController extends Controller
 
         $usuario->update($payload);
 
+        app(BitacoraService::class)->log($request->user(), 'ACTUALIZAR_USUARIO', 'Autenticacion y Administracion', "Actualizo usuario {$usuario->email}.", User::class, $usuario->id, [], $request);
+
         return redirect()
             ->route('usuarios.index', ['editar' => $usuario->id])
             ->with('usuarios_status', 'El usuario fue actualizado correctamente.');
@@ -151,6 +156,8 @@ class UsuarioController extends Controller
         $usuario->update([
             'activo' => ! $usuario->activo,
         ]);
+
+        app(BitacoraService::class)->log($request->user(), 'CAMBIAR_ESTADO_USUARIO', 'Autenticacion y Administracion', "Cambio estado de usuario {$usuario->email}.", User::class, $usuario->id, ['activo' => $usuario->activo], $request);
 
         $mensaje = $usuario->activo
             ? 'El usuario fue activado correctamente.'

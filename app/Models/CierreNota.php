@@ -10,12 +10,16 @@ class CierreNota extends Model
     protected $table = 'cierre_notas';
 
     protected $fillable = [
+        'gestion_academica_id',
         'horario_id',
         'tipo_evaluacion',
         'cerrado_por',
         'fecha_cierre',
         'estado',
         'observacion',
+        'total_postulantes',
+        'total_registros_esperados',
+        'total_registros_completos',
     ];
 
     protected function casts(): array
@@ -28,6 +32,11 @@ class CierreNota extends Model
     public function horario(): BelongsTo
     {
         return $this->belongsTo(Horario::class);
+    }
+
+    public function gestionAcademica(): BelongsTo
+    {
+        return $this->belongsTo(GestionAcademica::class, 'gestion_academica_id');
     }
 
     public function cerradoPor(): BelongsTo

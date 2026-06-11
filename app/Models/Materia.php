@@ -37,4 +37,9 @@ class Materia extends Model
     {
         return $this->hasMany(PlantillaHorario::class);
     }
+
+    public function notas(): HasMany
+    {
+        return $this->hasMany(Nota::class);
+    }
 }

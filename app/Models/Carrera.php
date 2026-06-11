@@ -36,4 +36,14 @@ class Carrera extends Model
     {
         return $this->hasMany(Inscripcion::class, 'carrera_segunda_opcion_id');
     }
+
+    public function cupos(): HasMany
+    {
+        return $this->hasMany(CupoCarrera::class);
+    }
+
+    public function admisiones(): HasMany
+    {
+        return $this->hasMany(Admision::class, 'carrera_asignada_id');
+    }
 }

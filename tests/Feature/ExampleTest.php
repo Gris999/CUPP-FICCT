@@ -1679,7 +1679,7 @@ class ExampleTest extends TestCase
         ])->assertRedirect(route('grupos.index'));
 
         $this->actingAs($docente->user)
-            ->get(route('notas.index', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+            ->get(route('notas.index', ['asignacion' => "{$horario->grupo_id}:{$horario->materia_id}", 'tipo' => 'PARCIAL_1']))
             ->assertOk()
             ->assertSee('Registrar notas')
             ->assertSee('Grupo M-001')
@@ -1709,7 +1709,8 @@ class ExampleTest extends TestCase
         $grupoPostulantes = $horario->grupo->postulantes()->with('postulante.user')->get()->values();
 
         $response = $this->actingAs($docente->user)->post(route('notas.store'), [
-            'horario_id' => $horario->id,
+            'grupo_id' => $horario->grupo_id,
+            'materia_id' => $horario->materia_id,
             'tipo_evaluacion' => 'PARCIAL_1',
             'fecha_evaluacion' => now()->toDateString(),
             'notas' => [
@@ -1723,7 +1724,7 @@ class ExampleTest extends TestCase
         ]);
 
         $response->assertRedirect(route('notas.index', [
-            'horario' => $horario->id,
+            'asignacion' => "{$horario->grupo_id}:{$horario->materia_id}",
             'tipo' => 'PARCIAL_1',
             'fecha' => now()->toDateString(),
         ]));
@@ -1731,7 +1732,8 @@ class ExampleTest extends TestCase
 
         $this->assertTrue(
             \App\Models\Nota::query()
-                ->where('horario_id', $horario->id)
+                ->where('grupo_id', $horario->grupo_id)
+                ->where('materia_id', $horario->materia_id)
                 ->where('postulante_id', $grupoPostulantes[0]->postulante_id)
                 ->where('tipo_evaluacion', 'PARCIAL_1')
                 ->where('nota', 78.5)
@@ -1742,7 +1744,8 @@ class ExampleTest extends TestCase
 
         $this->assertTrue(
             \App\Models\Nota::query()
-                ->where('horario_id', $horario->id)
+                ->where('grupo_id', $horario->grupo_id)
+                ->where('materia_id', $horario->materia_id)
                 ->where('postulante_id', $grupoPostulantes[1]->postulante_id)
                 ->where('tipo_evaluacion', 'PARCIAL_1')
                 ->where('nota', 64)
@@ -1776,7 +1779,8 @@ class ExampleTest extends TestCase
 
         $this->actingAs($docenteAjeno->user)
             ->post(route('notas.store'), [
-                'horario_id' => $horario->id,
+                'grupo_id' => $horario->grupo_id,
+                'materia_id' => $horario->materia_id,
                 'tipo_evaluacion' => 'PARCIAL_1',
                 'fecha_evaluacion' => now()->toDateString(),
                 'notas' => [$postulanteId => 70],
@@ -1793,7 +1797,8 @@ class ExampleTest extends TestCase
         $this->actingAs($coordinador)
             ->get(route('notas.cierre'))
             ->assertOk()
-            ->assertSee('Cerrar registro de notas');
+            ->assertSee('Cerrar registro de notas')
+            ->assertSee('Acta global de notas de la gestion');
     }
 
     public function test_coordinador_can_close_grades_when_all_students_have_scores(): void
@@ -1801,49 +1806,26 @@ class ExampleTest extends TestCase
         $this->seedAcademicBase();
         $admin = $this->createAdminUser();
         $coordinador = $this->createCoordinadorUser();
-        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
-        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createCupTeacherRoster();
         $this->createFinalizedPostulantesForGroups(2, 'MANANA');
 
         app(\App\Support\AcademicGroupGenerationService::class)->generate();
 
-        $horario = \App\Models\Horario::query()
-            ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
-            ->firstOrFail();
-
-        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
-            'docente_id' => $docente->id,
-            'aula_id' => $aula->id,
-        ])->assertRedirect(route('grupos.index'));
-
-        $grupoPostulantes = $horario->grupo->postulantes()->get()->values();
-
-        $this->actingAs($docente->user)->post(route('notas.store'), [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
-            'fecha_evaluacion' => now()->toDateString(),
-            'notas' => [
-                $grupoPostulantes[0]->postulante_id => 80,
-                $grupoPostulantes[1]->postulante_id => 90,
-            ],
-            'observaciones' => [
-                $grupoPostulantes[0]->postulante_id => '',
-                $grupoPostulantes[1]->postulante_id => '',
-            ],
-        ])->assertRedirect();
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $gestion = $grupo->gestionAcademica()->firstOrFail();
+        app(\App\Support\AcademicGroupProgrammingService::class)->programGroup($grupo);
+        $this->registerCompleteCupGrades($admin, $grupo);
 
         $response = $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
+            'gestion_academica_id' => $gestion->id,
             'observacion' => 'Cierre validado por coordinacion.',
         ]);
 
-        $response->assertRedirect(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']));
+        $response->assertRedirect(route('notas.cierre'));
         $response->assertSessionHas('academico_status');
 
         $this->assertDatabaseHas('cierre_notas', [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
+            'gestion_academica_id' => $gestion->id,
             'cerrado_por' => $coordinador->id,
             'estado' => 'CERRADO',
             'observacion' => 'Cierre validado por coordinacion.',
@@ -1855,25 +1837,24 @@ class ExampleTest extends TestCase
         $this->seedAcademicBase();
         $admin = $this->createAdminUser();
         $coordinador = $this->createCoordinadorUser();
-        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
-        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createCupTeacherRoster();
         $this->createFinalizedPostulantesForGroups(2, 'MANANA');
 
         app(\App\Support\AcademicGroupGenerationService::class)->generate();
 
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $gestion = $grupo->gestionAcademica()->firstOrFail();
+        app(\App\Support\AcademicGroupProgrammingService::class)->programGroup($grupo);
+
         $horario = \App\Models\Horario::query()
+            ->where('grupo_id', $grupo->id)
             ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
             ->firstOrFail();
+        $postulanteId = $grupo->postulantes()->firstOrFail()->postulante_id;
 
-        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
-            'docente_id' => $docente->id,
-            'aula_id' => $aula->id,
-        ])->assertRedirect(route('grupos.index'));
-
-        $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
-
-        $this->actingAs($docente->user)->post(route('notas.store'), [
-            'horario_id' => $horario->id,
+        $this->actingAs($horario->docente->user)->post(route('notas.store'), [
+            'grupo_id' => $grupo->id,
+            'materia_id' => $horario->materia_id,
             'tipo_evaluacion' => 'PARCIAL_1',
             'fecha_evaluacion' => now()->toDateString(),
             'notas' => [
@@ -1884,19 +1865,18 @@ class ExampleTest extends TestCase
             ],
         ])->assertRedirect();
 
-        $response = $this->actingAs($coordinador)->from(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+        $response = $this->actingAs($coordinador)->from(route('notas.cierre'))
             ->post(route('notas.cierre.store'), [
-                'horario_id' => $horario->id,
-                'tipo_evaluacion' => 'PARCIAL_1',
+                'gestion_academica_id' => $gestion->id,
                 'observacion' => '',
             ]);
 
-        $response->assertRedirect(route('notas.cierre', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']));
+        $response->assertRedirect(route('notas.cierre'));
         $response->assertSessionHasErrors('cierre');
 
         $this->assertDatabaseMissing('cierre_notas', [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
+            'gestion_academica_id' => $gestion->id,
+            'estado' => 'CERRADO',
         ]);
     }
 
@@ -1905,44 +1885,32 @@ class ExampleTest extends TestCase
         $this->seedAcademicBase();
         $admin = $this->createAdminUser();
         $coordinador = $this->createCoordinadorUser();
-        $docente = $this->createDocenteForSchedule(['name' => 'Laura', 'apellidos' => 'Morales Vargas'], 'Matematica');
-        $aula = \App\Models\Aula::query()->where('codigo', '11')->firstOrFail();
+        $this->createCupTeacherRoster();
         $this->createFinalizedPostulantesForGroups(1, 'MANANA');
 
         app(\App\Support\AcademicGroupGenerationService::class)->generate();
 
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $gestion = $grupo->gestionAcademica()->firstOrFail();
+        app(\App\Support\AcademicGroupProgrammingService::class)->programGroup($grupo);
+
         $horario = \App\Models\Horario::query()
+            ->where('grupo_id', $grupo->id)
             ->whereHas('materia', fn ($query) => $query->where('nombre', 'Matematica'))
             ->firstOrFail();
-
-        $this->actingAs($admin)->patch(route('horarios.update', $horario), [
-            'docente_id' => $docente->id,
-            'aula_id' => $aula->id,
-        ])->assertRedirect(route('grupos.index'));
-
         $postulanteId = $horario->grupo->postulantes()->firstOrFail()->postulante_id;
 
-        $this->actingAs($docente->user)->post(route('notas.store'), [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
-            'fecha_evaluacion' => now()->toDateString(),
-            'notas' => [
-                $postulanteId => 82,
-            ],
-            'observaciones' => [
-                $postulanteId => 'Primera carga.',
-            ],
-        ])->assertRedirect();
+        $this->registerCompleteCupGrades($admin, $grupo);
 
         $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
-            'horario_id' => $horario->id,
-            'tipo_evaluacion' => 'PARCIAL_1',
+            'gestion_academica_id' => $gestion->id,
             'observacion' => 'Cierre final.',
         ])->assertRedirect();
 
-        $response = $this->actingAs($docente->user)->from(route('notas.index', ['horario' => $horario->id, 'tipo' => 'PARCIAL_1']))
+        $response = $this->actingAs($horario->docente->user)->from(route('notas.index', ['asignacion' => "{$horario->grupo_id}:{$horario->materia_id}", 'tipo' => 'PARCIAL_1']))
             ->post(route('notas.store'), [
-                'horario_id' => $horario->id,
+                'grupo_id' => $horario->grupo_id,
+                'materia_id' => $horario->materia_id,
                 'tipo_evaluacion' => 'PARCIAL_1',
                 'fecha_evaluacion' => now()->toDateString(),
                 'notas' => [
@@ -1954,7 +1922,7 @@ class ExampleTest extends TestCase
             ]);
 
         $response->assertRedirect(route('notas.index', [
-            'horario' => $horario->id,
+            'asignacion' => "{$horario->grupo_id}:{$horario->materia_id}",
             'tipo' => 'PARCIAL_1',
             'fecha' => now()->toDateString(),
         ]));
@@ -1962,13 +1930,477 @@ class ExampleTest extends TestCase
 
         $this->assertTrue(
             \App\Models\Nota::query()
-                ->where('horario_id', $horario->id)
+                ->where('grupo_id', $horario->grupo_id)
+                ->where('materia_id', $horario->materia_id)
                 ->where('postulante_id', $postulanteId)
                 ->where('tipo_evaluacion', 'PARCIAL_1')
-                ->where('nota', 82)
-                ->where('observacion', 'Primera carga.')
+                ->where('nota', 61)
+                ->where('observacion', 'P1 registrada.')
                 ->exists()
         );
+    }
+
+    public function test_coordinador_can_view_academic_results_module(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($coordinador)
+            ->get(route('resultados-academicos.index'))
+            ->assertOk()
+            ->assertSee('Resultados academicos');
+    }
+
+    public function test_coordinador_cannot_calculate_results_without_global_grade_closure(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+
+        $response = $this->actingAs($coordinador)->from(route('resultados-academicos.index'))
+            ->post(route('resultados-academicos.store'), [
+                'gestion_academica_id' => $gestion->id,
+            ]);
+
+        $response->assertRedirect(route('resultados-academicos.index'));
+        $response->assertSessionHasErrors('resultados');
+    }
+
+    public function test_coordinador_can_calculate_academic_results_after_global_closure(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $this->createCupTeacherRoster();
+        $this->createFinalizedPostulantesForGroups(2, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $gestion = $grupo->gestionAcademica()->firstOrFail();
+        app(\App\Support\AcademicGroupProgrammingService::class)->programGroup($grupo);
+        $this->registerCompleteCupGrades($admin, $grupo);
+
+        $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'observacion' => 'Acta cerrada para calculo.',
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->post(route('resultados-academicos.store'), [
+            'gestion_academica_id' => $gestion->id,
+        ]);
+
+        $response->assertRedirect(route('resultados-academicos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $postulante = \App\Models\Postulante::query()->orderBy('id')->firstOrFail();
+
+        $this->assertDatabaseHas('resultado_academicos', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante->id,
+            'promedio_matematica' => 71.00,
+            'promedio_fisica' => 71.00,
+            'promedio_ingles' => 71.00,
+            'promedio_computacion' => 71.00,
+            'promedio_final' => 71.00,
+            'estado_academico' => 'APROBADO',
+        ]);
+    }
+
+    public function test_results_can_mark_student_as_reprobado_when_average_is_50_or_less(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $coordinador = $this->createCoordinadorUser();
+        $this->createCupTeacherRoster();
+        $this->createFinalizedPostulantesForGroups(1, 'MANANA');
+
+        app(\App\Support\AcademicGroupGenerationService::class)->generate();
+
+        $grupo = \App\Models\Grupo::query()->firstOrFail();
+        $gestion = $grupo->gestionAcademica()->firstOrFail();
+        app(\App\Support\AcademicGroupProgrammingService::class)->programGroup($grupo);
+        $this->registerCompleteCupGrades($admin, $grupo, lowGrades: true);
+
+        $this->actingAs($coordinador)->post(route('notas.cierre.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'observacion' => 'Acta cerrada para calculo.',
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->post(route('resultados-academicos.store'), [
+            'gestion_academica_id' => $gestion->id,
+        ])->assertRedirect();
+
+        $postulante = \App\Models\Postulante::query()->firstOrFail();
+
+        $this->assertDatabaseHas('resultado_academicos', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante->id,
+            'promedio_matematica' => 45.00,
+            'promedio_fisica' => 45.00,
+            'promedio_ingles' => 45.00,
+            'promedio_computacion' => 45.00,
+            'promedio_final' => 45.00,
+            'estado_academico' => 'REPROBADO',
+        ]);
+    }
+
+    public function test_coordinador_can_view_admision_by_quotas_module(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($coordinador)
+            ->get(route('admision-cupos.index'))
+            ->assertOk()
+            ->assertSee('Admision por cupos')
+            ->assertSee('Configurar cupos por carrera');
+    }
+
+    public function test_coordinador_can_save_career_quotas_for_active_gestion(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+
+        $response = $this->actingAs($coordinador)->post(route('admision-cupos.cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'cupos' => [
+                1 => 100,
+                2 => 80,
+                3 => 60,
+                4 => 40,
+            ],
+        ]);
+
+        $response->assertRedirect(route('admision-cupos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('cupo_carreras', [
+            'gestion_academica_id' => $gestion->id,
+            'carrera_id' => 1,
+            'cupos_habilitados' => 100,
+        ]);
+    }
+
+    public function test_coordinador_can_assign_admissions_respecting_first_and_second_option(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+
+        $this->createAdmissionCandidate('admision1@cupficct.test', 'ADM-001', 1, 2, 95, $coordinador);
+        $this->createAdmissionCandidate('admision2@cupficct.test', 'ADM-002', 1, 2, 90, $coordinador);
+        $this->createAdmissionCandidate('admision3@cupficct.test', 'ADM-003', 1, 2, 85, $coordinador);
+        $this->createAdmissionCandidate('admision4@cupficct.test', 'ADM-004', 3, 4, 45, $coordinador);
+
+        \App\Models\CierreNota::create([
+            'gestion_academica_id' => $gestion->id,
+            'horario_id' => null,
+            'tipo_evaluacion' => 'ACTA_GLOBAL',
+            'cerrado_por' => $coordinador->id,
+            'fecha_cierre' => now(),
+            'estado' => 'CERRADO',
+            'observacion' => 'Cierre para admision.',
+            'total_postulantes' => 4,
+            'total_registros_esperados' => 48,
+            'total_registros_completos' => 48,
+        ]);
+
+        $this->actingAs($coordinador)->post(route('admision-cupos.cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'cupos' => [
+                1 => 1,
+                2 => 1,
+                3 => 1,
+                4 => 1,
+            ],
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->post(route('admision-cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+        ]);
+
+        $response->assertRedirect(route('admision-cupos.index'));
+        $response->assertSessionHas('academico_status');
+
+        $postulante1 = \App\Models\Postulante::query()->where('codigo_postulante', 'ADM-001')->firstOrFail();
+        $postulante2 = \App\Models\Postulante::query()->where('codigo_postulante', 'ADM-002')->firstOrFail();
+        $postulante3 = \App\Models\Postulante::query()->where('codigo_postulante', 'ADM-003')->firstOrFail();
+        $postulante4 = \App\Models\Postulante::query()->where('codigo_postulante', 'ADM-004')->firstOrFail();
+
+        $this->assertDatabaseHas('admisiones', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante1->id,
+            'carrera_asignada_id' => 1,
+            'preferencia_asignada' => 'PRIMERA_OPCION',
+            'estado_admision' => 'ADMITIDO',
+        ]);
+
+        $this->assertDatabaseHas('admisiones', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante2->id,
+            'carrera_asignada_id' => 2,
+            'preferencia_asignada' => 'SEGUNDA_OPCION',
+            'estado_admision' => 'ADMITIDO',
+        ]);
+
+        $this->assertDatabaseHas('admisiones', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante3->id,
+            'carrera_asignada_id' => null,
+            'estado_admision' => 'APROBADO_SIN_CUPO',
+        ]);
+
+        $this->assertDatabaseHas('admisiones', [
+            'gestion_academica_id' => $gestion->id,
+            'postulante_id' => $postulante4->id,
+            'carrera_asignada_id' => null,
+            'estado_admision' => 'REPROBADO',
+        ]);
+
+        $this->assertDatabaseHas('cupo_carreras', [
+            'gestion_academica_id' => $gestion->id,
+            'carrera_id' => 1,
+            'cupos_habilitados' => 1,
+            'cupos_ocupados' => 1,
+        ]);
+
+        $this->assertDatabaseHas('cupo_carreras', [
+            'gestion_academica_id' => $gestion->id,
+            'carrera_id' => 2,
+            'cupos_habilitados' => 1,
+            'cupos_ocupados' => 1,
+        ]);
+    }
+
+    public function test_coordinador_can_view_results_publication_module(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+
+        $this->actingAs($coordinador)
+            ->get(route('publicar-resultados.index'))
+            ->assertOk()
+            ->assertSee('Publicar resultados');
+    }
+
+    public function test_coordinador_cannot_publish_results_without_admissions_generated(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+
+        \App\Models\CierreNota::create([
+            'gestion_academica_id' => $gestion->id,
+            'horario_id' => null,
+            'tipo_evaluacion' => 'ACTA_GLOBAL',
+            'cerrado_por' => $coordinador->id,
+            'fecha_cierre' => now(),
+            'estado' => 'CERRADO',
+            'observacion' => 'Cierre para publicacion.',
+            'total_postulantes' => 1,
+            'total_registros_esperados' => 12,
+            'total_registros_completos' => 12,
+        ]);
+
+        $this->createAdmissionCandidate('pub1@cupficct.test', 'PUB-001', 1, 2, 90, $coordinador);
+
+        $response = $this->actingAs($coordinador)->from(route('publicar-resultados.index'))
+            ->post(route('publicar-resultados.store'), [
+                'gestion_academica_id' => $gestion->id,
+                'observacion' => 'Publicacion anticipada.',
+            ]);
+
+        $response->assertRedirect(route('publicar-resultados.index'));
+        $response->assertSessionHasErrors('publicacion');
+    }
+
+    public function test_coordinador_can_publish_results_after_admission_execution(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+
+        $this->createAdmissionCandidate('pub2@cupficct.test', 'PUB-002', 1, 2, 95, $coordinador);
+        $this->createAdmissionCandidate('pub3@cupficct.test', 'PUB-003', 1, 2, 90, $coordinador);
+        $this->createAdmissionCandidate('pub4@cupficct.test', 'PUB-004', 3, 4, 45, $coordinador);
+
+        \App\Models\CierreNota::create([
+            'gestion_academica_id' => $gestion->id,
+            'horario_id' => null,
+            'tipo_evaluacion' => 'ACTA_GLOBAL',
+            'cerrado_por' => $coordinador->id,
+            'fecha_cierre' => now(),
+            'estado' => 'CERRADO',
+            'observacion' => 'Cierre para publicacion.',
+            'total_postulantes' => 3,
+            'total_registros_esperados' => 36,
+            'total_registros_completos' => 36,
+        ]);
+
+        $this->actingAs($coordinador)->post(route('admision-cupos.cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'cupos' => [1 => 1, 2 => 1, 3 => 1, 4 => 1],
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->post(route('admision-cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+        ])->assertRedirect();
+
+        $response = $this->actingAs($coordinador)->post(route('publicar-resultados.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'observacion' => 'Publicacion oficial.',
+        ]);
+
+        $response->assertRedirect(route('publicar-resultados.index'));
+        $response->assertSessionHas('academico_status');
+
+        $this->assertDatabaseHas('publicacion_resultados', [
+            'gestion_academica_id' => $gestion->id,
+            'publicado_por' => $coordinador->id,
+            'estado' => 'PUBLICADO',
+            'total_resultados' => 3,
+            'total_admitidos' => 2,
+            'total_aprobados_sin_cupo' => 0,
+            'total_reprobados' => 1,
+        ]);
+
+        $this->assertDatabaseHas('postulantes', [
+            'codigo_postulante' => 'PUB-002',
+            'estado_postulacion' => 'RESULTADO_PUBLICADO',
+        ]);
+    }
+
+    public function test_postulante_cannot_view_final_result_before_publication(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $postulante = $this->createAdmissionCandidate('pub5@cupficct.test', 'PUB-005', 1, 2, 92, $coordinador);
+
+        $this->actingAs($postulante->user)
+            ->get(route('resultado-final.index'))
+            ->assertOk()
+            ->assertSee('Resultado pendiente de publicacion');
+    }
+
+    public function test_postulante_can_view_final_result_after_publication(): void
+    {
+        $this->seedAcademicBase();
+        $coordinador = $this->createCoordinadorUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+        $postulante = $this->createAdmissionCandidate('pub6@cupficct.test', 'PUB-006', 1, 2, 93, $coordinador);
+
+        \App\Models\CierreNota::create([
+            'gestion_academica_id' => $gestion->id,
+            'horario_id' => null,
+            'tipo_evaluacion' => 'ACTA_GLOBAL',
+            'cerrado_por' => $coordinador->id,
+            'fecha_cierre' => now(),
+            'estado' => 'CERRADO',
+            'observacion' => 'Cierre para consulta final.',
+            'total_postulantes' => 1,
+            'total_registros_esperados' => 12,
+            'total_registros_completos' => 12,
+        ]);
+
+        $this->actingAs($coordinador)->post(route('admision-cupos.cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'cupos' => [1 => 1, 2 => 1, 3 => 0, 4 => 0],
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->post(route('admision-cupos.store'), [
+            'gestion_academica_id' => $gestion->id,
+        ])->assertRedirect();
+
+        $this->actingAs($coordinador)->post(route('publicar-resultados.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'observacion' => 'Publicacion final.',
+        ])->assertRedirect();
+
+        $this->actingAs($postulante->user)
+            ->get(route('resultado-final.index'))
+            ->assertOk()
+            ->assertSee('Resultado final oficial')
+            ->assertSee('PUB-006')
+            ->assertSee('93.00')
+            ->assertSee('APROBADO')
+            ->assertSee('ADMITIDO_PRIMERA_OPCION');
+    }
+
+    public function test_admin_can_view_bitacora_module(): void
+    {
+        $admin = $this->createAdminUser();
+
+        \App\Models\Bitacora::create([
+            'user_id' => $admin->id,
+            'rol_nombre' => 'Administrador',
+            'accion' => 'PRUEBA',
+            'modulo' => 'Testing',
+            'descripcion' => 'Registro de prueba.',
+            'fecha_accion' => now(),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('bitacora.index'))
+            ->assertOk()
+            ->assertSee('Consultar bitacora')
+            ->assertSee('PRUEBA');
+    }
+
+    public function test_authorized_users_can_export_reports_as_csv_and_xlsx(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+
+        $this->actingAs($admin)
+            ->get(route('reportes.index', ['tipo' => 'postulantes', 'export' => 'csv']))
+            ->assertOk()
+            ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+
+        $this->actingAs($admin)
+            ->get(route('reportes.index', ['tipo' => 'postulantes', 'export' => 'xlsx']))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+
+    public function test_admin_can_import_users_from_csv_file(): void
+    {
+        $this->seedAcademicBase();
+        $admin = $this->createAdminUser();
+        $gestion = \App\Models\GestionAcademica::query()->activa()->firstOrFail();
+        $csv = implode("\n", [
+            'name,apellidos,email,documento_identidad,telefono,direccion,rol,activo,password,especialidad',
+            'Mario,Lopez,csvdocente@cupficct.test,CSV-001,+59170000111,Santa Cruz,Docente,1,ClaveTemporal123!,Fisica',
+        ]);
+
+        $response = $this->actingAs($admin)->post(route('usuarios.importar.store'), [
+            'gestion_academica_id' => $gestion->id,
+            'archivo' => UploadedFile::fake()->createWithContent('usuarios.csv', $csv),
+        ]);
+
+        $response->assertRedirect(route('usuarios.importar'));
+        $response->assertSessionHas('usuarios_status');
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'csvdocente@cupficct.test',
+            'documento_identidad' => 'CSV-001',
+        ]);
+
+        $this->assertDatabaseHas('docentes', [
+            'especialidad' => 'Fisica',
+        ]);
+
+        $this->assertDatabaseHas('importacion_usuarios', [
+            'gestion_academica_id' => $gestion->id,
+            'formato' => 'csv',
+            'total_creadas' => 1,
+        ]);
+
+        $this->assertDatabaseHas('bitacora', [
+            'accion' => 'IMPORTAR_USUARIOS',
+            'modulo' => 'Autenticacion y Administracion',
+        ]);
     }
 
     public function test_docente_without_teacher_profile_sees_pending_profile_message(): void
@@ -2438,6 +2870,57 @@ class ExampleTest extends TestCase
         }
     }
 
+    private function createAdmissionCandidate(string $email, string $codigoPostulante, int $primeraOpcionId, int $segundaOpcionId, float $promedioFinal, User $actor): \App\Models\Postulante
+    {
+        $user = $this->createPostulanteUser([
+            'email' => $email,
+            'documento_identidad' => $codigoPostulante,
+        ]);
+
+        $postulante = $user->postulante()->firstOrFail();
+
+        $postulante->forceFill([
+            'codigo_postulante' => $codigoPostulante,
+            'estado_postulacion' => 'INSCRIPCION_FINALIZADA',
+            'estado_inscripcion' => 'APROBADA',
+            'estado_documentos' => 'APROBADO',
+            'estado_pago' => 'APROBADO',
+            'estado_resultado' => 'NO_DISPONIBLE',
+        ])->save();
+
+        \App\Models\Inscripcion::updateOrCreate(
+            ['postulante_id' => $postulante->id],
+            [
+                'codigo_inscripcion' => 'INS-'.$codigoPostulante,
+                'estado' => 'APROBADA',
+                'colegio_procedencia' => 'Colegio de prueba',
+                'ciudad_procedencia' => 'Santa Cruz',
+                'turno_preferido' => 'MANANA',
+                'carrera_primera_opcion_id' => $primeraOpcionId,
+                'carrera_segunda_opcion_id' => $segundaOpcionId,
+                'confirmo_datos' => true,
+                'fecha_envio' => now(),
+                'observaciones' => '',
+            ]
+        );
+
+        \App\Models\ResultadoAcademico::create([
+            'gestion_academica_id' => \App\Models\GestionAcademica::query()->activa()->firstOrFail()->id,
+            'postulante_id' => $postulante->id,
+            'calculado_por' => $actor->id,
+            'fecha_calculo' => now(),
+            'promedio_matematica' => $promedioFinal,
+            'promedio_fisica' => $promedioFinal,
+            'promedio_ingles' => $promedioFinal,
+            'promedio_computacion' => $promedioFinal,
+            'promedio_final' => $promedioFinal,
+            'estado_academico' => $promedioFinal >= 51 ? 'APROBADO' : 'REPROBADO',
+            'observacion' => 'Resultado de prueba para admision.',
+        ]);
+
+        return $postulante->fresh();
+    }
+
     private function createManualPaymentForReview(array $attributes = []): User
     {
         Storage::fake('local');
@@ -2453,6 +2936,55 @@ class ExampleTest extends TestCase
         auth()->logout();
 
         return $user->fresh();
+    }
+
+    private function createCupTeacherRoster(): void
+    {
+        $this->createDocenteForSchedule(['email' => 'mat-roster@cupficct.test'], 'Matematica');
+        $this->createDocenteForSchedule(['email' => 'fis-roster@cupficct.test'], 'Fisica');
+        $this->createDocenteForSchedule(['email' => 'ing-roster@cupficct.test'], 'Ingles');
+        $this->createDocenteForSchedule(['email' => 'com-roster@cupficct.test'], 'Computacion');
+    }
+
+    private function registerCompleteCupGrades(User $admin, \App\Models\Grupo $grupo, bool $lowGrades = false): void
+    {
+        $grupo->loadMissing('postulantes');
+
+        foreach ($grupo->horarios()->with(['docente.user', 'materia'])->get()->groupBy(fn ($horario) => $horario->grupo_id.':'.$horario->materia_id) as $bloques) {
+            $horario = $bloques->first();
+
+            foreach (['PARCIAL_1', 'PARCIAL_2', 'FINAL'] as $tipo) {
+                $notas = [];
+                $observaciones = [];
+
+                foreach ($grupo->postulantes as $index => $asignacionGrupo) {
+                    $notas[$asignacionGrupo->postulante_id] = $lowGrades
+                        ? 45
+                        : match ($tipo) {
+                            'PARCIAL_1' => 61 + $index,
+                            'PARCIAL_2' => 71 + $index,
+                            default => 81 + $index,
+                        };
+                    $observaciones[$asignacionGrupo->postulante_id] = match ($tipo) {
+                        'PARCIAL_1' => 'P1 registrada.',
+                        'PARCIAL_2' => 'P2 registrada.',
+                        default => 'Final registrada.',
+                    };
+                }
+
+                $this->actingAs($horario->docente->user)->post(route('notas.store'), [
+                    'grupo_id' => $horario->grupo_id,
+                    'materia_id' => $horario->materia_id,
+                    'tipo_evaluacion' => $tipo,
+                    'fecha_evaluacion' => now()->toDateString(),
+                    'notas' => $notas,
+                    'observaciones' => $observaciones,
+                ])->assertRedirect();
+            }
+        }
+
+        auth()->logout();
+        $this->actingAs($admin);
     }
 
     private function attendanceDateForDay(string $dia): string

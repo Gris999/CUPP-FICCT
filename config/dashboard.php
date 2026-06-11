@@ -10,7 +10,7 @@ return [
                 'items' => [
                     ['label' => 'Gestionar perfil', 'route' => 'perfil.index', 'enabled' => true],
                     ['label' => 'Gestionar usuarios y roles', 'route' => 'usuarios.index', 'enabled' => true],
-                    ['label' => 'Importar usuarios por lote', 'enabled' => false],
+                    ['label' => 'Importar usuarios por lote', 'route' => 'usuarios.importar', 'enabled' => true],
                 ],
             ],
             [
@@ -45,8 +45,8 @@ return [
                     ['label' => 'Registrar asistencia', 'route' => 'asistencias.index', 'enabled' => true],
                     ['label' => 'Registrar notas', 'route' => 'notas.index', 'enabled' => true],
                     ['label' => 'Cerrar notas', 'route' => 'notas.cierre', 'enabled' => true],
-                    ['label' => 'Resultados academicos', 'enabled' => false],
-                    ['label' => 'Admision por cupos', 'enabled' => false],
+                    ['label' => 'Resultados academicos', 'route' => 'resultados-academicos.index', 'enabled' => true],
+                    ['label' => 'Admision por cupos', 'route' => 'admision-cupos.index', 'enabled' => true],
                 ],
             ],
             [
@@ -54,10 +54,10 @@ return [
                 'label' => 'Resultados, Reportes y Auditoria',
                 'icon' => 'chart',
                 'items' => [
-                    ['label' => 'Publicar resultados', 'enabled' => false],
-                    ['label' => 'Consultar resultado final', 'enabled' => false],
-                    ['label' => 'Reportes', 'enabled' => false],
-                    ['label' => 'Bitacora', 'enabled' => false],
+                    ['label' => 'Publicar resultados', 'route' => 'publicar-resultados.index', 'enabled' => true],
+                    ['label' => 'Consultar resultado final', 'route' => 'resultado-final.index', 'enabled' => true],
+                    ['label' => 'Reportes', 'route' => 'reportes.index', 'enabled' => true],
+                    ['label' => 'Bitacora', 'route' => 'bitacora.index', 'enabled' => true],
                 ],
             ],
         ],
@@ -102,8 +102,8 @@ return [
                     ['label' => 'Registrar asistencia', 'route' => 'asistencias.index', 'enabled' => true],
                     ['label' => 'Registrar notas', 'route' => 'notas.index', 'enabled' => true],
                     ['label' => 'Cerrar notas', 'route' => 'notas.cierre', 'enabled' => true],
-                    ['label' => 'Admision por cupos', 'enabled' => false],
-                    ['label' => 'Resultados academicos', 'enabled' => false],
+                    ['label' => 'Admision por cupos', 'route' => 'admision-cupos.index', 'enabled' => true],
+                    ['label' => 'Resultados academicos', 'route' => 'resultados-academicos.index', 'enabled' => true],
                 ],
             ],
             [
@@ -111,9 +111,9 @@ return [
                 'label' => 'Resultados, Reportes y Auditoria',
                 'icon' => 'chart',
                 'items' => [
-                    ['label' => 'Publicar resultados', 'enabled' => false],
-                    ['label' => 'Reportes', 'enabled' => false],
-                    ['label' => 'Bitacora', 'enabled' => false],
+                    ['label' => 'Publicar resultados', 'route' => 'publicar-resultados.index', 'enabled' => true],
+                    ['label' => 'Reportes', 'route' => 'reportes.index', 'enabled' => true],
+                    ['label' => 'Bitacora', 'route' => 'bitacora.index', 'enabled' => true],
                 ],
             ],
         ],
@@ -131,8 +131,8 @@ return [
                 'label' => 'Evaluacion y Admision',
                 'icon' => 'clipboard',
                 'items' => [
-                    ['label' => 'Resultados academicos', 'enabled' => false],
-                    ['label' => 'Admision por cupos', 'enabled' => false],
+                    ['label' => 'Resultados academicos', 'route' => 'resultados-academicos.index', 'enabled' => true],
+                    ['label' => 'Admision por cupos', 'route' => 'admision-cupos.index', 'enabled' => true],
                 ],
             ],
             [
@@ -140,10 +140,10 @@ return [
                 'label' => 'Resultados, Reportes y Auditoria',
                 'icon' => 'chart',
                 'items' => [
-                    ['label' => 'Reportes gerenciales', 'enabled' => false],
-                    ['label' => 'Publicar resultados', 'enabled' => false],
-                    ['label' => 'Consultar resultado final', 'enabled' => false],
-                    ['label' => 'Bitacora', 'enabled' => false],
+                    ['label' => 'Reportes gerenciales', 'route' => 'reportes.index', 'enabled' => true],
+                    ['label' => 'Publicar resultados', 'route' => 'publicar-resultados.index', 'enabled' => true],
+                    ['label' => 'Consultar resultado final', 'route' => 'resultado-final.index', 'enabled' => true],
+                    ['label' => 'Bitacora', 'route' => 'bitacora.index', 'enabled' => true],
                 ],
             ],
         ],
@@ -171,6 +171,14 @@ return [
                 'items' => [
                     ['label' => 'Registrar asistencia', 'route' => 'asistencias.index', 'enabled' => true],
                     ['label' => 'Registrar notas', 'route' => 'notas.index', 'enabled' => true],
+                ],
+            ],
+            [
+                'key' => 'reportes',
+                'label' => 'Resultados, Reportes y Auditoria',
+                'icon' => 'chart',
+                'items' => [
+                    ['label' => 'Reportes', 'route' => 'reportes.index', 'enabled' => true],
                 ],
             ],
         ],
@@ -202,6 +210,14 @@ return [
                     ['label' => 'Mi grupo', 'route' => 'grupos.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
                     ['label' => 'Mi horario', 'route' => 'horarios.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
                     ['label' => 'Mis materias', 'route' => 'carga-academica.index', 'enabled' => true, 'states' => ['INSCRIPCION_FINALIZADA', 'GRUPO_ASIGNADO', 'EVALUACION_EN_CURSO', 'RESULTADO_PUBLICADO']],
+                ],
+            ],
+            [
+                'key' => 'reportes',
+                'label' => 'Resultados, Reportes y Auditoria',
+                'icon' => 'chart',
+                'items' => [
+                    ['label' => 'Consultar resultado final', 'route' => 'resultado-final.index', 'enabled' => true, 'states' => ['RESULTADO_PUBLICADO']],
                 ],
             ],
         ],

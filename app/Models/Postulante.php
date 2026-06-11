@@ -61,4 +61,14 @@ class Postulante extends Model
     {
         return $this->hasMany(Nota::class);
     }
+
+    public function resultadoAcademico(): HasOne
+    {
+        return $this->hasOne(ResultadoAcademico::class);
+    }
+
+    public function admision(): HasOne
+    {
+        return $this->hasOne(Admision::class);
+    }
 }

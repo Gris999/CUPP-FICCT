@@ -9,6 +9,8 @@ class Nota extends Model
 {
     protected $fillable = [
         'horario_id',
+        'grupo_id',
+        'materia_id',
         'postulante_id',
         'registrado_por',
         'tipo_evaluacion',
@@ -29,6 +31,16 @@ class Nota extends Model
     public function horario(): BelongsTo
     {
         return $this->belongsTo(Horario::class);
+    }
+
+    public function grupo(): BelongsTo
+    {
+        return $this->belongsTo(Grupo::class);
+    }
+
+    public function materia(): BelongsTo
+    {
+        return $this->belongsTo(Materia::class);
     }
 
     public function postulante(): BelongsTo

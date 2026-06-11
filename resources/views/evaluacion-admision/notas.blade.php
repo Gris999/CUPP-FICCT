@@ -54,19 +54,19 @@
         <article class="grades-filter-card">
             <div class="grades-head">
                 <div>
-                    <h2>Registro de evaluaciones por bloque</h2>
-                    <p>Selecciona el bloque horario y el tipo de evaluacion para cargar la nota individual de cada estudiante del grupo.</p>
+                    <h2>Registro de evaluaciones por materia del grupo</h2>
+                    <p>Selecciona la materia que tienes asignada dentro del grupo y carga una sola planilla por evaluacion para todos sus estudiantes.</p>
                 </div>
                 <span class="grades-badge">CU18</span>
             </div>
 
             <form class="grades-filters" method="GET" action="{{ route('notas.index') }}">
                 <label>
-                    Bloque horario
-                    <select name="horario">
-                        @foreach ($horariosDisponibles as $horario)
-                            <option value="{{ $horario->id }}" @selected($horarioSeleccionado?->id === $horario->id)>
-                                {{ $horario->grupo?->codigo }} | {{ $horario->materia?->nombre }} | {{ $horario->dia }} {{ $horario->hora_inicio }} - {{ $horario->hora_fin }}
+                    Grupo y materia
+                    <select name="asignacion">
+                        @foreach ($asignacionesDisponibles as $asignacion)
+                            <option value="{{ $asignacion['key'] }}" @selected($asignacionSeleccionada['key'] ?? null === $asignacion['key'])>
+                                {{ $asignacion['grupo']->codigo }} | {{ $asignacion['materia']->nombre }}
                             </option>
                         @endforeach
                     </select>
@@ -90,18 +90,18 @@
             </form>
         </article>
 
-        @if ($horarioSeleccionado)
+        @if ($asignacionSeleccionada)
             <article class="grades-card">
                 <div class="grades-head">
                     <div>
-                        <span class="grades-badge">{{ $horarioSeleccionado->grupo?->turno?->nombre ?: 'Sin turno' }}</span>
-                        <h2>{{ $horarioSeleccionado->grupo?->nombre ?: 'Grupo' }}</h2>
+                        <span class="grades-badge">{{ $asignacionSeleccionada['grupo']->turno?->nombre ?: 'Sin turno' }}</span>
+                        <h2>{{ $asignacionSeleccionada['grupo']->nombre }}</h2>
                         <p>
-                            {{ $horarioSeleccionado->materia?->nombre ?: 'Materia pendiente' }} |
-                            {{ $horarioSeleccionado->dia }} {{ $horarioSeleccionado->hora_inicio }} - {{ $horarioSeleccionado->hora_fin }} |
-                            {{ $tipoEvaluacion }}
+                            {{ $asignacionSeleccionada['materia']->nombre }} |
+                            {{ $tipoEvaluacion }} |
+                            {{ $asignacionSeleccionada['resumen_horarios'] }}
                         </p>
-                        <div class="grades-meta">Docente: {{ $horarioSeleccionado->docente?->user?->nombre_completo ?: 'Docente pendiente' }}</div>
+                        <div class="grades-meta">Docente: {{ $asignacionSeleccionada['docente']?->user?->nombre_completo ?: 'Docente pendiente' }}</div>
                     </div>
                     <span class="grades-badge">{{ $fechaEvaluacion }}</span>
                 </div>
@@ -122,13 +122,14 @@
                     </div>
                 @else
                     <div class="grades-warning">
-                        El registro sigue abierto. Cuando coordinacion ejecute el cierre en `Cerrar notas`, esta pantalla quedara solo de consulta.
+                        Esta planilla corresponde a la materia completa del grupo. Aunque la materia tenga varios dias de clase, la nota se registra una sola vez por evaluacion.
                     </div>
                 @endif
 
                 <form method="POST" action="{{ route('notas.store') }}">
                     @csrf
-                    <input type="hidden" name="horario_id" value="{{ $horarioSeleccionado->id }}">
+                    <input type="hidden" name="grupo_id" value="{{ $asignacionSeleccionada['grupo']->id }}">
+                    <input type="hidden" name="materia_id" value="{{ $asignacionSeleccionada['materia']->id }}">
                     <input type="hidden" name="tipo_evaluacion" value="{{ $tipoEvaluacion }}">
                     <input type="hidden" name="fecha_evaluacion" value="{{ $fechaEvaluacion }}">
 
@@ -154,7 +155,7 @@
                         @empty
                             <article class="grades-empty">
                                 <h2>Sin estudiantes asignados</h2>
-                                <p>El grupo de este bloque aun no tiene postulantes asignados.</p>
+                                <p>El grupo de esta materia aun no tiene postulantes asignados.</p>
                             </article>
                         @endforelse
                     </div>
@@ -166,8 +167,8 @@
             </article>
         @else
             <article class="grades-empty">
-                <h2>No hay horarios disponibles</h2>
-                <p>Para registrar notas primero debe existir un bloque horario asignado a un docente con estudiantes en su grupo.</p>
+                <h2>No hay materias disponibles</h2>
+                <p>Para registrar notas primero debe existir una asignacion real de docente a materia dentro de un grupo.</p>
             </article>
         @endif
     </section>

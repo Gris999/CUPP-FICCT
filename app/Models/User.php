@@ -61,6 +61,21 @@ class User extends Authenticatable
         return $this->hasMany(Nota::class, 'registrado_por');
     }
 
+    public function resultadosCalculados(): HasMany
+    {
+        return $this->hasMany(ResultadoAcademico::class, 'calculado_por');
+    }
+
+    public function admisionesProcesadas(): HasMany
+    {
+        return $this->hasMany(Admision::class, 'procesado_por');
+    }
+
+    public function resultadosPublicados(): HasMany
+    {
+        return $this->hasMany(PublicacionResultado::class, 'publicado_por');
+    }
+
     public function getNombreCompletoAttribute(): string
     {
         return trim($this->name.' '.($this->apellidos ?? ''));

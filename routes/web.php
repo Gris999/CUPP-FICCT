@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\Auth\ImportacionUsuarioController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\PerfilController;
 use App\Http\Controllers\Auth\UsuarioController;
@@ -13,8 +14,10 @@ use App\Http\Controllers\AcademicoDocenteGrupos\GrupoHorarioController;
 use App\Http\Controllers\AcademicoDocenteGrupos\HorarioController;
 use App\Http\Controllers\AcademicoDocenteGrupos\PostulanteAcademicoController;
 use App\Http\Controllers\EvaluacionAdmision\AsistenciaController;
+use App\Http\Controllers\EvaluacionAdmision\AdmisionCuposController;
 use App\Http\Controllers\EvaluacionAdmision\CierreNotaController;
 use App\Http\Controllers\EvaluacionAdmision\NotaController;
+use App\Http\Controllers\EvaluacionAdmision\ResultadoAcademicoController;
 use App\Http\Controllers\InscripcionPagos\InscripcionController;
 use App\Http\Controllers\InscripcionPagos\PagoController;
 use App\Http\Controllers\InscripcionPagos\PostulanteController;
@@ -23,6 +26,10 @@ use App\Http\Controllers\InscripcionPagos\RequisitoController;
 use App\Http\Controllers\InscripcionPagos\VerificacionPagoController;
 use App\Http\Controllers\InscripcionPagos\VerificacionRequisitosController;
 use App\Http\Controllers\StripeWebhookController;
+use App\Http\Controllers\ReportesAuditoria\ConsultaResultadoController;
+use App\Http\Controllers\ReportesAuditoria\BitacoraController;
+use App\Http\Controllers\ReportesAuditoria\PublicacionResultadoController;
+use App\Http\Controllers\ReportesAuditoria\ReporteController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -61,9 +68,9 @@ Route::middleware('auth')->group(function () {
     Route::put('/usuarios/{usuario}', [UsuarioController::class, 'update'])->name('usuarios.update');
     Route::patch('/usuarios/{usuario}/estado', [UsuarioController::class, 'toggleStatus'])->name('usuarios.estado');
 
-    Route::get('/usuarios/importar', function () {
-        return view('auth.importar-usuarios');
-    })->name('usuarios.importar');
+    Route::get('/usuarios/importar', [ImportacionUsuarioController::class, 'index'])->name('usuarios.importar');
+    Route::post('/usuarios/importar', [ImportacionUsuarioController::class, 'store'])->name('usuarios.importar.store');
+    Route::get('/usuarios/importar/plantilla', [ImportacionUsuarioController::class, 'plantilla'])->name('usuarios.importar.plantilla');
 
     /*
     |--------------------------------------------------------------------------
@@ -148,13 +155,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/notas/cierre', [CierreNotaController::class, 'index'])->name('notas.cierre');
     Route::post('/notas/cierre', [CierreNotaController::class, 'store'])->name('notas.cierre.store');
 
-    Route::get('/resultados-academicos', function () {
-        return view('evaluacion-admision.resultados-academicos');
-    })->name('resultados-academicos.index');
+    Route::get('/resultados-academicos', [ResultadoAcademicoController::class, 'index'])->name('resultados-academicos.index');
+    Route::post('/resultados-academicos', [ResultadoAcademicoController::class, 'store'])->name('resultados-academicos.store');
 
-    Route::get('/admision-cupos', function () {
-        return view('evaluacion-admision.admision-cupos');
-    })->name('admision-cupos.index');
+    Route::get('/admision-cupos', [AdmisionCuposController::class, 'index'])->name('admision-cupos.index');
+    Route::post('/admision-cupos/cupos', [AdmisionCuposController::class, 'storeCupos'])->name('admision-cupos.cupos.store');
+    Route::post('/admision-cupos', [AdmisionCuposController::class, 'store'])->name('admision-cupos.store');
 
     /*
     |--------------------------------------------------------------------------
@@ -162,19 +168,12 @@ Route::middleware('auth')->group(function () {
     |--------------------------------------------------------------------------
     */
 
-    Route::get('/publicar-resultados', function () {
-        return view('reportes-auditoria.publicar-resultados');
-    })->name('publicar-resultados.index');
+    Route::get('/publicar-resultados', [PublicacionResultadoController::class, 'index'])->name('publicar-resultados.index');
+    Route::post('/publicar-resultados', [PublicacionResultadoController::class, 'store'])->name('publicar-resultados.store');
 
-    Route::get('/resultado-final', function () {
-        return view('reportes-auditoria.resultado-final');
-    })->name('resultado-final.index');
+    Route::get('/resultado-final', [ConsultaResultadoController::class, 'index'])->name('resultado-final.index');
 
-    Route::get('/reportes', function () {
-        return view('reportes-auditoria.reportes');
-    })->name('reportes.index');
+    Route::get('/reportes', [ReporteController::class, 'index'])->name('reportes.index');
 
-    Route::get('/bitacora', function () {
-        return view('reportes-auditoria.bitacora');
-    })->name('bitacora.index');
+    Route::get('/bitacora', [BitacoraController::class, 'index'])->name('bitacora.index');
 });

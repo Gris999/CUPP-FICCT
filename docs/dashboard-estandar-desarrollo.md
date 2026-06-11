@@ -1262,6 +1262,270 @@ Casos posteriores:
 
 Estos CU deben permanecer ocultos, bloqueados o como `Proximo` segun rol, fase y backend disponible.
 
+### Decision funcional corregida para `CU18-CU23`
+
+Estas reglas corrigen una interpretacion operativa que no coincide con el caso de uso real.
+
+#### `CU18` Registrar evaluaciones y notas
+
+- el docente no registra notas por bloque horario
+- el docente registra notas por `grupo + materia + tipo de evaluacion`
+- si una materia del mismo grupo se dicta tres dias a la semana con el mismo docente, no se cargan tres veces las notas
+- para cada materia solo existen tres evaluaciones obligatorias:
+  - `PARCIAL_1`
+  - `PARCIAL_2`
+  - `FINAL`
+- no existe `RECUPERATORIO` en el flujo del CUP
+- cada docente debe cargar una nota por estudiante para cada una de esas tres evaluaciones en la materia y grupo que tiene asignados
+
+Ejemplo:
+
+- `Matematica` del grupo `M-001` puede tener clases lunes, miercoles y viernes
+- eso no genera tres registros de nota distintos para `PARCIAL_1`
+- el docente de `Matematica` carga una sola planilla de `PARCIAL_1` para `M-001`
+- luego una sola planilla de `PARCIAL_2`
+- luego una sola planilla de `FINAL`
+
+#### Regla de promedio por materia
+
+La nota final de cada materia se calcula asi:
+
+`nota_final_materia = (PARCIAL_1 + PARCIAL_2 + FINAL) / 3`
+
+Ejemplo:
+
+- si un postulante obtiene `50` en `PARCIAL_1`
+- `100` en `PARCIAL_2`
+- `70` en `FINAL`
+- entonces su nota final de esa materia es `220 / 3`
+
+#### Regla de promedio final del CUP
+
+El promedio final del CUP se calcula con las cuatro materias base:
+
+- `Matematica`
+- `Fisica`
+- `Ingles`
+- `Computacion`
+
+Formula:
+
+`promedio_final_cup = (Matematica + Fisica + Ingles + Computacion) / 4`
+
+Ejemplo:
+
+- `Matematica = 80`
+- `Fisica = 70`
+- `Ingles = 100`
+- `Computacion = 90`
+- resultado final `340 / 4`
+
+#### Regla de aprobacion del CUP
+
+- si `promedio_final_cup >= 51`, el postulante queda `APROBADO`
+- si `promedio_final_cup <= 50`, el postulante queda `REPROBADO`
+
+#### `CU19` Cerrar registro de notas
+
+- el cierre no se realiza por bloque horario individual
+- el cierre real corresponde al acta global de notas de la gestion del CUP
+- el Coordinador Academico solo puede cerrar cuando todos los docentes hayan cargado completamente sus actas
+- esto significa que todos los estudiantes validos del CUP deben tener notas completas en todas las materias y en las tres evaluaciones obligatorias
+- no cuentan usuarios que solo crearon cuenta o postulantes que no llegaron a la fase academica valida
+- si falta una sola nota obligatoria, el acta de la gestion no se puede cerrar
+- una vez cerrada el acta, ya no se pueden editar notas
+- `CU20` solo puede ejecutarse despues de ese cierre global
+
+#### `CU20` Calcular resultados academicos
+
+- el sistema calcula primero la nota final por materia usando `PARCIAL_1`, `PARCIAL_2` y `FINAL`
+- luego calcula el promedio final del CUP con las cuatro materias
+- finalmente determina si el postulante queda `APROBADO` o `REPROBADO`
+- este calculo solo se permite cuando el acta global de notas ya este cerrada
+
+#### `CU21` Gestionar admision por cupos
+
+- no todos los aprobados ingresan automaticamente
+- primero se filtran los postulantes `APROBADOS`
+- luego se ordenan de mayor a menor promedio final
+- la asignacion respeta estrictamente los cupos habilitados por carrera
+- primero se intenta asignar la carrera de primera opcion
+- si ya no hay cupo, se intenta la segunda opcion
+- si no hay cupo en ninguna de las dos, el postulante queda `APROBADO_SIN_CUPO`
+- si existen `1000` postulantes, pero solo `500` cupos habilitados, solo ingresan los `500` mejores aprobados que logren ubicarse en primera o segunda opcion segun disponibilidad
+
+#### `CU22` Publicar resultados
+
+- publicar resultados no recalcula notas ni vuelve a ejecutar admision
+- `CU22` solo oficializa para la gestion activa lo que ya fue resuelto en `CU20` y `CU21`
+- no se puede publicar si el acta global de notas no fue cerrada
+- no se puede publicar si aun no existen `resultado_academicos`
+- no se puede publicar si aun no existen `admisiones`
+- la publicacion debe funcionar como acta oficial de resultados de la gestion
+- la publicacion corresponde a toda la gestion, no a un postulante individual
+- al publicar, el sistema debe resumir al menos:
+  - total de resultados publicados
+  - total de `ADMITIDO`
+  - total de `APROBADO_SIN_CUPO`
+  - total de `REPROBADO`
+- al publicar, los postulantes de esa gestion deben pasar a fase `RESULTADO_PUBLICADO`
+- la publicacion no debe duplicar promedios, materias o carrera asignada por cada postulante dentro de la tabla de publicacion
+- la tabla `publicacion_resultados` debe guardar el acto oficial de publicacion de la gestion y no convertirse en una copia redundante de `resultado_academicos` o `admisiones`
+
+#### Regla de persistencia para `CU22`
+
+La fuente oficial de cada parte del resultado debe mantenerse separada:
+
+- `resultado_academicos` guarda:
+  - promedios por materia
+  - promedio final del CUP
+  - estado academico
+- `admisiones` guarda:
+  - carrera asignada
+  - preferencia usada
+  - estado de admision
+- `publicacion_resultados` guarda:
+  - la constancia oficial de que la gestion fue publicada
+  - quien publico
+  - cuando publico
+  - el resumen global de esa publicacion
+
+Esto evita duplicar datos y reduce inconsistencias.
+
+#### `CU23` Consultar resultado final
+
+- el postulante no debe ver el resultado final oficial antes de `CU22`
+- si la gestion aun no fue publicada, `CU23` debe mostrar estado pendiente de publicacion
+- `CU23` debe consultar los datos ya existentes, no recalcularlos
+- el postulante debe poder ver al menos:
+  - sus notas finales por materia
+  - su promedio final del CUP
+  - su estado academico `APROBADO` o `REPROBADO`
+  - su resultado de admision
+  - su carrera asignada, si corresponde
+  - sus carreras de primera y segunda opcion
+  - la fecha oficial de publicacion
+- si el postulante fue admitido, debe mostrarse si ingreso por primera o segunda opcion
+- si el postulante aprobo pero no obtuvo cupo, debe mostrarse explicitamente `APROBADO_SIN_CUPO`
+- si el postulante reprobo, debe mostrarse explicitamente `REPROBADO`
+
+#### Regla de encadenamiento entre `CU22` y `CU23`
+
+- `CU23` depende funcionalmente de `CU22`
+- primero se cierra el acta global
+- luego se calculan resultados academicos
+- luego se ejecuta la admision por cupos
+- luego se publican resultados
+- recien despues el postulante puede consultar el resultado final oficial
+
+#### Regla tecnica para la base de datos de `CU22-CU23`
+
+`publicacion_resultados` debe ampliarse para guardar al menos:
+
+- `gestion_academica_id`
+- `publicado_por`
+- `fecha_publicacion`
+- `estado`
+- `observacion`
+- `total_resultados`
+- `total_admitidos`
+- `total_aprobados_sin_cupo`
+- `total_reprobados`
+
+Adicionalmente:
+
+- debe existir una sola publicacion oficial vigente por gestion
+- `CU23` debe leer principalmente desde:
+  - `postulantes`
+  - `resultado_academicos`
+  - `admisiones`
+  - `publicacion_resultados`
+
+### Decision funcional para `CU24-CU26`
+
+Estos casos cierran el paquete de resultados, reportes, auditoria y administracion masiva de usuarios.
+
+#### `CU24` Generar reportes
+
+- los reportes deben ser consultables segun el nivel de acceso del usuario
+- el Administrador puede ver reportes globales del sistema
+- el Coordinador Academico puede ver reportes academicos, de evaluacion, admision y postulantes
+- el Docente solo puede ver reportes vinculados a su propia carga academica
+- la Autoridad Academica puede ver reportes ejecutivos e institucionales
+- todos los reportes deben poder exportarse en `CSV` y `XLSX`
+- los reportes no deben recalcular reglas academicas; deben leer los datos oficiales ya generados por los CU anteriores
+- fuentes principales:
+  - `users`
+  - `postulantes`
+  - `grupos`
+  - `horarios`
+  - `asistencias`
+  - `notas`
+  - `resultado_academicos`
+  - `admisiones`
+  - `publicacion_resultados`
+  - `bitacora`
+
+Reportes minimos recomendados:
+
+- resumen de postulantes por estado
+- resultados academicos por gestion
+- admision por cupos y carrera
+- carga academica por docente
+- actividad de usuarios desde bitacora
+
+#### `CU25` Gestionar bitacora del sistema
+
+- la bitacora debe registrar acciones relevantes realizadas por usuarios
+- cada registro debe indicar:
+  - quien realizo la accion
+  - que operacion ejecuto
+  - en que modulo ocurrio
+  - cuando ocurrio
+  - entidad afectada si corresponde
+- la tabla base `bitacora` ya existe, pero debe ampliarse con columnas funcionales
+- la bitacora debe poder filtrarse por usuario, rol, modulo, accion y rango de fechas
+- el Administrador debe poder consultar la bitacora completa
+- las acciones de importacion, publicacion, admision, calculo de resultados, cierre de notas y gestion de usuarios deben registrarse obligatoriamente
+
+#### `CU26` Importar usuarios por lote
+
+- la tabla base `importacion_usuarios` ya existe, pero debe ampliarse con columnas funcionales
+- la importacion debe aceptar obligatoriamente `CSV` y `XLSX`
+- el soporte `XLSX` se implementara usando `ZipArchive`, disponible en el entorno local, sin instalar paquetes externos
+- el Administrador podra cargar usuarios vinculados a una gestion academica
+- roles permitidos:
+  - Administrador
+  - Coordinador Academico
+  - Autoridad Academica
+  - Docente
+  - Postulante si administracion lo requiere
+- cada fila del archivo debe contener al menos:
+  - nombres
+  - apellidos
+  - email
+  - documento de identidad
+  - telefono
+  - direccion
+  - rol
+  - estado activo
+- el sistema debe validar cada fila sin detener toda la importacion por un error individual
+- debe registrar:
+  - total de filas
+  - total creadas
+  - total omitidas
+  - total con error
+  - detalle de errores
+- los usuarios creados deben recibir una contrasena temporal generada automaticamente
+- para usuarios con rol `Docente`, debe crearse tambien la ficha docente basica si no existe
+- toda importacion debe registrar evento en bitacora
+
+#### Orden recomendado para implementar `CU24-CU26`
+
+1. implementar `CU25` para tener auditoria disponible
+2. implementar `CU24` usando consultas reales y exportacion `CSV/XLSX`
+3. implementar `CU26` reutilizando bitacora y soporte `CSV/XLSX`
+
 ### Orden inmediato aprobado para empezar
 
 Estado al cambiar de chat:

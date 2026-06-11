@@ -37,4 +37,9 @@ class Grupo extends Model
     {
         return $this->hasMany(Horario::class);
     }
+
+    public function notas(): HasMany
+    {
+        return $this->hasMany(Nota::class);
+    }
 }

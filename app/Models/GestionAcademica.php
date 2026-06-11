@@ -38,4 +38,29 @@ class GestionAcademica extends Model
     {
         return $this->hasMany(Grupo::class);
     }
+
+    public function cierresNotas(): HasMany
+    {
+        return $this->hasMany(CierreNota::class, 'gestion_academica_id');
+    }
+
+    public function resultadosAcademicos(): HasMany
+    {
+        return $this->hasMany(ResultadoAcademico::class, 'gestion_academica_id');
+    }
+
+    public function cuposCarrera(): HasMany
+    {
+        return $this->hasMany(CupoCarrera::class, 'gestion_academica_id');
+    }
+
+    public function admisiones(): HasMany
+    {
+        return $this->hasMany(Admision::class, 'gestion_academica_id');
+    }
+
+    public function publicacionesResultados(): HasMany
+    {
+        return $this->hasMany(PublicacionResultado::class, 'gestion_academica_id');
+    }
 }
